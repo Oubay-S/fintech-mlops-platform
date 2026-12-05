@@ -2,6 +2,8 @@ package com.fintech.transaction.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fintech.platform.error.BusinessException;
+import com.fintech.platform.error.ErrorCode;
 import com.fintech.transaction.domain.AccountStatus;
 import com.fintech.transaction.dto.AccountStatusChangedEvent;
 import com.fintech.transaction.dto.CustomerProfileUpdatedEvent;
@@ -47,11 +49,29 @@ public class TransactionEventListener {
     }
 
     public void handleEvent(String eventType, JsonNode dataNode) {
-        if (eventType == null || dataNode == null || dataNode.isMissingNode() || dataNode.isNull()) {
+        if (eventType == null || eventType.isBlank()) {
             return;
         }
 
-        switch (eventType.toLowerCase()) {
+        String normalized = eventType.toLowerCase();
+        boolean isKnownEvent = switch (normalized) {
+            case "auth.user.registered", "userregistered",
+                 "customer.profile.updated", "customerprofileupdated",
+                 "customer.account.status-changed", "customer.status.changed", "accountstatuschanged" -> true;
+            default -> false;
+        };
+
+        if (!isKnownEvent) {
+            log.debug("TransactionEventListener ignoring unhandled event type: {}", eventType);
+            return;
+        }
+
+        if (dataNode == null || dataNode.isMissingNode() || dataNode.isNull()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Invalid or missing payload data for " + eventType + " event");
+        }
+
+        switch (normalized) {
             case "auth.user.registered", "userregistered" -> {
                 UserRegisteredEvent event = parseUserRegisteredEvent(dataNode);
                 if (event != null) {
@@ -70,11 +90,12 @@ public class TransactionEventListener {
                     try {
                         AccountStatus newStatus = AccountStatus.valueOf(event.newStatus().toUpperCase());
                         walletService.updateOwnerStatus(event.userId(), newStatus);
-                    } catch (IllegalArgumentException ignored) {
+                    } catch (IllegalArgumentException e) {
+                        throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                                "Invalid account status in " + eventType + ": " + event.newStatus());
                     }
                 }
             }
-            default -> log.debug("TransactionEventListener ignoring unhandled event type: {}", eventType);
         }
     }
 

@@ -19,10 +19,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -35,6 +37,7 @@ public class WalletService {
 
     private final WalletRepository walletRepository;
     private final LedgerEntryRepository ledgerEntryRepository;
+    private final WalletProvisioningHelper provisioningHelper;
 
     @Value("${app.wallet.initial-balance.customer:1000000.00}")
     private BigDecimal customerInitialBalance;
@@ -42,9 +45,12 @@ public class WalletService {
     @Value("${app.wallet.initial-balance.agent:0.00}")
     private BigDecimal agentInitialBalance;
 
-    public WalletService(WalletRepository walletRepository, LedgerEntryRepository ledgerEntryRepository) {
+    public WalletService(WalletRepository walletRepository,
+                         LedgerEntryRepository ledgerEntryRepository,
+                         WalletProvisioningHelper provisioningHelper) {
         this.walletRepository = walletRepository;
         this.ledgerEntryRepository = ledgerEntryRepository;
+        this.provisioningHelper = provisioningHelper;
     }
 
     @Transactional(readOnly = true)
@@ -102,12 +108,12 @@ public class WalletService {
     }
 
     /**
-     * Verifies double-entry ledger invariants:
+     * Verifies double-entry ledger invariants under a consistent REPEATABLE_READ snapshot:
      * Invariant I1: balance = sum(TOPUP + CREDIT - DEBIT) per wallet
      * Invariant I2: held_amount = sum(HOLD - RELEASE) per wallet
      * Invariant I3: sum(all balances) = sum(all TOPUP entries) platform-wide
      */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public LedgerVerificationResponse verifyLedger() {
         List<Wallet> allWallets = walletRepository.findAll();
         List<String> violations = new ArrayList<>();
@@ -175,7 +181,9 @@ public class WalletService {
         }
 
         AccountKind kind = AccountKind.PERSONAL;
-        if (event.accountKind() != null) {
+        if ("AGENT".equals(role) || "AGENT".equalsIgnoreCase(event.accountKind())) {
+            kind = AccountKind.AGENT;
+        } else if (event.accountKind() != null) {
             try {
                 kind = AccountKind.valueOf(event.accountKind().toUpperCase());
             } catch (IllegalArgumentException ignored) {
@@ -197,10 +205,10 @@ public class WalletService {
                 kind,
                 event.displayName() != null ? event.displayName() : event.username()
         );
-        wallet = walletRepository.save(wallet);
 
+        LedgerEntry initialTopup = null;
         if (initialBalance.compareTo(BigDecimal.ZERO) > 0) {
-            LedgerEntry initialTopup = new LedgerEntry(
+            initialTopup = new LedgerEntry(
                     UUID.randomUUID(),
                     wallet,
                     null,
@@ -209,29 +217,37 @@ public class WalletService {
                     initialBalance,
                     BigDecimal.ZERO
             );
-            ledgerEntryRepository.save(initialTopup);
         }
 
-        log.info("Provisioned wallet {} for user {} with kind {} and initial balance {}",
-                wallet.getId(), event.userId(), kind, initialBalance);
+        boolean created = provisioningHelper.saveWalletAndTopupIfAbsent(wallet, initialTopup);
+        if (created) {
+            log.info("Provisioned wallet {} for user {} with kind {} and initial balance {}",
+                    wallet.getId(), event.userId(), kind, initialBalance);
+        }
     }
 
+    /**
+     * Updates only owner_display_name via targeted SQL update so concurrent balance/hold
+     * mutations on the wallet are never overwritten by stale entity state.
+     */
     @Transactional
     public void updateOwnerDisplayName(UUID userId, String displayName) {
-        walletRepository.findByUserId(userId).ifPresent(wallet -> {
-            wallet.setOwnerDisplayName(displayName);
-            walletRepository.save(wallet);
-            log.debug("Updated owner display name for wallet {} to '{}'", wallet.getId(), displayName);
-        });
+        int updated = walletRepository.updateOwnerDisplayNameByUserId(userId, displayName, Instant.now());
+        if (updated > 0) {
+            log.debug("Updated owner display name for user {} to '{}'", userId, displayName);
+        }
     }
 
+    /**
+     * Updates only owner_status via targeted SQL update so concurrent balance/hold
+     * mutations on the wallet are never overwritten by stale entity state.
+     */
     @Transactional
     public void updateOwnerStatus(UUID userId, AccountStatus status) {
-        walletRepository.findByUserId(userId).ifPresent(wallet -> {
-            wallet.setOwnerStatus(status);
-            walletRepository.save(wallet);
-            log.info("Updated owner status for wallet {} to {}", wallet.getId(), status);
-        });
+        int updated = walletRepository.updateOwnerStatusByUserId(userId, status, Instant.now());
+        if (updated > 0) {
+            log.info("Updated owner status for user {} to {}", userId, status);
+        }
     }
 
     /**

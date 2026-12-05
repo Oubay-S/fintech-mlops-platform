@@ -162,13 +162,15 @@ public class TransferTxService {
         }
 
         DecisionResponse syntheticDecision;
-        String outcome = request.outcome() != null ? request.outcome().toUpperCase() : "REJECT";
-        if ("APPROVE".equals(outcome)) {
-            syntheticDecision = new DecisionResponse("APPROVED", null, false, request.caseId());
-        } else if ("REJECT_EXPIRED".equals(outcome)) {
-            syntheticDecision = new DecisionResponse("REJECTED", "REVIEW_EXPIRED", false, request.caseId());
-        } else {
-            syntheticDecision = new DecisionResponse("REJECTED", "ANALYST_DECISION", false, request.caseId());
+        String outcome = request.outcome() != null ? request.outcome().toUpperCase() : "";
+        switch (outcome) {
+            case "APPROVE" -> syntheticDecision = new DecisionResponse("APPROVED", null, false, request.caseId());
+            case "REJECT_EXPIRED" -> syntheticDecision = new DecisionResponse("REJECTED", "REVIEW_EXPIRED", false, request.caseId());
+            case "REJECT" -> syntheticDecision = new DecisionResponse("REJECTED", "ANALYST_DECISION", false, request.caseId());
+            default -> throw new BusinessException(
+                    ErrorCode.VALIDATION_FAILED,
+                    "Unsupported review outcome: " + request.outcome()
+            );
         }
 
         return applyDecisionInternal(transfer, syntheticDecision);
@@ -255,10 +257,15 @@ public class TransferTxService {
                 ));
                 log.info("Transfer {} REJECTED with reason {}", transfer.getId(), transfer.getRejectionReason());
             }
-            case "PENDING_REVIEW" -> {
+            default -> {
+                boolean unknownDecision = !"PENDING_REVIEW".equals(decisionType);
+                if (unknownDecision) {
+                    log.warn("Transfer {} received unrecognized Risk decision '{}'; falling back to PENDING_REVIEW (degraded=true)",
+                            transfer.getId(), decisionType);
+                }
                 transfer.setStatus(TransferStatus.PENDING_REVIEW);
                 transfer.setDecisionId(decisionId);
-                transfer.setDegraded(decision != null && decision.degraded());
+                transfer.setDegraded((decision != null && decision.degraded()) || unknownDecision);
                 transferRepository.save(transfer);
 
                 outboxService.enqueue(new EventEnvelope<>(

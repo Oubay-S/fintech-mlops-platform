@@ -492,4 +492,52 @@ class TransactionIntegrationTest {
         PaymentRequest persisted = paymentRequestRepository.findById(expiredPr.getId()).orElseThrow();
         assertThat(persisted.getStatus().name()).isEqualTo("EXPIRED");
     }
+
+    @Test
+    @DisplayName("Declining expired PaymentRequest persists EXPIRED without self-deadlock")
+    void testDeclineExpiredPaymentRequestPersistsExpired() throws Exception {
+        PaymentRequest expiredPr = new PaymentRequest(
+                UUID.randomUUID(), userBobId, userAliceId, new BigDecimal("50.00"), "Expired decline",
+                Instant.now().minus(5, ChronoUnit.MINUTES)
+        );
+        expiredPr = paymentRequestRepository.save(expiredPr);
+
+        mockMvc.perform(post("/payment-requests/{id}/decline", expiredPr.getId())
+                        .with(customerJwt(userAliceId)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REQUEST_EXPIRED"));
+
+        PaymentRequest persisted = paymentRequestRepository.findById(expiredPr.getId()).orElseThrow();
+        assertThat(persisted.getStatus().name()).isEqualTo("EXPIRED");
+    }
+
+    @Test
+    @DisplayName("POST /internal/transfers/{id}/review-outcome rejects invalid outcome string with 400")
+    void testInvalidReviewOutcomeRejected() throws Exception {
+        mockMvc.perform(post("/internal/transfers/{id}/review-outcome", UUID.randomUUID())
+                        .with(serviceJwt("risk-service"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new ReviewOutcomeRequest("APPROVED", UUID.randomUUID()))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    @DisplayName("POST /internal/events returns 400 VALIDATION_FAILED when known event has missing data")
+    void testInternalEventMissingDataRejected() throws Exception {
+        String malformedEvent = """
+                {
+                  "eventId": "%s",
+                  "type": "auth.user.registered",
+                  "occurredAt": "%s"
+                }
+                """.formatted(UUID.randomUUID(), Instant.now());
+
+        mockMvc.perform(post("/internal/events")
+                        .with(serviceJwt("auth-service"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(malformedEvent))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
 }

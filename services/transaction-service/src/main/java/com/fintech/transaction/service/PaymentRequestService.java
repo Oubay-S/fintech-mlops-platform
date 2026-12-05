@@ -12,9 +12,7 @@ import com.fintech.transaction.domain.TransferType;
 import com.fintech.transaction.domain.Wallet;
 import com.fintech.transaction.dto.CreatePaymentRequest;
 import com.fintech.transaction.dto.CreateTransferRequest;
-import com.fintech.transaction.dto.PaymentRequestCancelledEvent;
 import com.fintech.transaction.dto.PaymentRequestCreatedEvent;
-import com.fintech.transaction.dto.PaymentRequestDeclinedEvent;
 import com.fintech.transaction.dto.PaymentRequestResponse;
 import com.fintech.transaction.dto.TransferResponse;
 import com.fintech.transaction.repository.PaymentRequestRepository;
@@ -23,7 +21,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,7 +28,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -138,7 +134,8 @@ public class PaymentRequestService {
 
     /**
      * Retrieves payment requests for incoming (payer) or outgoing (requester).
-     * Server-side filtering: never returns expired requests as PENDING.
+     * Server-side filtering in JPQL: expired PENDING rows are excluded before pagination
+     * so totalElements and page contents remain accurate.
      */
     @Transactional(readOnly = true)
     public Page<PaymentRequestResponse> getPaymentRequests(UUID userId, String role, String statusStr, Pageable pageable) {
@@ -153,28 +150,18 @@ public class PaymentRequestService {
             }
         }
 
-        Page<PaymentRequest> rawPage;
+        Page<PaymentRequest> page;
         if (isIncoming) {
-            if (filterStatus != null) {
-                rawPage = paymentRequestRepository.findByPayerIdAndStatusOrderByCreatedAtDesc(userId, filterStatus, pageable);
-            } else {
-                rawPage = paymentRequestRepository.findByPayerIdOrderByCreatedAtDesc(userId, pageable);
-            }
+            page = (filterStatus != null)
+                    ? paymentRequestRepository.findActiveByPayerIdAndStatus(userId, filterStatus, now, pageable)
+                    : paymentRequestRepository.findActiveByPayerId(userId, now, pageable);
         } else {
-            if (filterStatus != null) {
-                rawPage = paymentRequestRepository.findByRequesterIdAndStatusOrderByCreatedAtDesc(userId, filterStatus, pageable);
-            } else {
-                rawPage = paymentRequestRepository.findByRequesterIdOrderByCreatedAtDesc(userId, pageable);
-            }
+            page = (filterStatus != null)
+                    ? paymentRequestRepository.findActiveByRequesterIdAndStatus(userId, filterStatus, now, pageable)
+                    : paymentRequestRepository.findActiveByRequesterId(userId, now, pageable);
         }
 
-        // Server-side filter out expired PENDING requests
-        List<PaymentRequestResponse> filtered = rawPage.getContent().stream()
-                .filter(req -> !(req.getStatus() == PaymentRequestStatus.PENDING && req.isExpired(now)))
-                .map(req -> PaymentRequestResponse.from(req, now))
-                .toList();
-
-        return new PageImpl<>(filtered, pageable, rawPage.getTotalElements());
+        return page.map(req -> PaymentRequestResponse.from(req, now));
     }
 
     @Transactional(readOnly = true)
@@ -209,8 +196,8 @@ public class PaymentRequestService {
         try {
             transferResponse = transferService.createTransferInternal(payerId, transferReq, requestId);
         } catch (RuntimeException | Error ex) {
-            // Section 11.5: if insufficient funds / pre-hold validation fails, request stays PENDING until expiry
-            txHelper.revertToPending(requestId);
+            // Section 11.5: revert to PENDING only if Tx1 did not commit a transfer/hold
+            txHelper.revertToPendingIfNoTransfer(requestId);
             throw ex;
         }
 
@@ -225,78 +212,24 @@ public class PaymentRequestService {
     /**
      * Payer declines request.
      */
-    @Transactional
     public PaymentRequestResponse declinePaymentRequest(UUID requestId, UUID payerId) {
-        PaymentRequest req = paymentRequestRepository.findByIdForUpdate(requestId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Payment request not found: " + requestId));
-
-        if (!req.getPayerId().equals(payerId)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "Only the designated payer can decline this request");
-        }
-
-        if (req.getStatus() != PaymentRequestStatus.PENDING) {
-            throw new BusinessException(ErrorCode.INVALID_STATE_TRANSITION,
-                    "Payment request cannot be declined in status: " + req.getStatus());
-        }
-
-        if (req.isExpired(Instant.now())) {
-            txHelper.markExpired(requestId);
+        PaymentRequestTxHelper.TransitionResult result = txHelper.declineOrExpire(requestId, payerId);
+        if (result.expired()) {
             throw new BusinessException(ErrorCode.REQUEST_EXPIRED, "Payment request has expired");
         }
-
-        req.setStatus(PaymentRequestStatus.DECLINED);
-        req = paymentRequestRepository.save(req);
-
-        outboxService.enqueue(new EventEnvelope<>(
-                UUID.randomUUID(),
-                "transaction.payment_request.declined",
-                Instant.now(),
-                CorrelationContext.getCorrelationId(),
-                new EventEnvelope.Actor(payerId, "CUSTOMER"),
-                new EventEnvelope.Resource("PAYMENT_REQUEST", req.getId()),
-                new PaymentRequestDeclinedEvent(req.getId(), req.getRequesterId(), payerId, Instant.now())
-        ));
-
         log.info("Payment request {} declined by payer {}", requestId, payerId);
-        return PaymentRequestResponse.from(req, Instant.now());
+        return PaymentRequestResponse.from(result.request(), Instant.now());
     }
 
     /**
      * Requester cancels request.
      */
-    @Transactional
     public PaymentRequestResponse cancelPaymentRequest(UUID requestId, UUID requesterId) {
-        PaymentRequest req = paymentRequestRepository.findByIdForUpdate(requestId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Payment request not found: " + requestId));
-
-        if (!req.getRequesterId().equals(requesterId)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "Only the requester can cancel this request");
-        }
-
-        if (req.getStatus() != PaymentRequestStatus.PENDING) {
-            throw new BusinessException(ErrorCode.INVALID_STATE_TRANSITION,
-                    "Payment request cannot be cancelled in status: " + req.getStatus());
-        }
-
-        if (req.isExpired(Instant.now())) {
-            txHelper.markExpired(requestId);
+        PaymentRequestTxHelper.TransitionResult result = txHelper.cancelOrExpire(requestId, requesterId);
+        if (result.expired()) {
             throw new BusinessException(ErrorCode.REQUEST_EXPIRED, "Payment request has expired");
         }
-
-        req.setStatus(PaymentRequestStatus.CANCELLED);
-        req = paymentRequestRepository.save(req);
-
-        outboxService.enqueue(new EventEnvelope<>(
-                UUID.randomUUID(),
-                "transaction.payment_request.cancelled",
-                Instant.now(),
-                CorrelationContext.getCorrelationId(),
-                new EventEnvelope.Actor(requesterId, "CUSTOMER"),
-                new EventEnvelope.Resource("PAYMENT_REQUEST", req.getId()),
-                new PaymentRequestCancelledEvent(req.getId(), requesterId, req.getPayerId(), Instant.now())
-        ));
-
         log.info("Payment request {} cancelled by requester {}", requestId, requesterId);
-        return PaymentRequestResponse.from(req, Instant.now());
+        return PaymentRequestResponse.from(result.request(), Instant.now());
     }
 }

@@ -22,6 +22,8 @@ public interface TransferRepository extends JpaRepository<Transfer, UUID> {
     @Query("SELECT t FROM Transfer t WHERE t.id = :id")
     Optional<Transfer> findByIdForUpdate(@Param("id") UUID id);
 
+    boolean existsByPaymentRequestId(UUID paymentRequestId);
+
     @Query("SELECT t FROM Transfer t WHERE t.senderId = :userId OR t.receiverId = :userId ORDER BY t.createdAt DESC")
     Page<Transfer> findBySenderIdOrReceiverIdOrderByCreatedAtDesc(@Param("userId") UUID userId, Pageable pageable);
 

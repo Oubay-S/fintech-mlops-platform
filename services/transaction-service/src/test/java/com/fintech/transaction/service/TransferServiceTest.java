@@ -206,4 +206,29 @@ class TransferServiceTest {
 
         assertThat(response.status()).isEqualTo(TransferStatus.COMPLETED);
     }
+
+    @Test
+    @DisplayName("executeTx2 falls back to degraded PENDING_REVIEW on unrecognized Risk decision")
+    void testUnrecognizedDecisionFallback() {
+        CreateTransferRequest request = new CreateTransferRequest(receiverId, new BigDecimal("100.00"), TransferType.TRANSFER);
+
+        when(walletRepository.findByUserId(senderId)).thenReturn(Optional.of(senderWallet));
+        when(walletRepository.findByUserId(receiverId)).thenReturn(Optional.of(receiverWallet));
+        when(walletService.lockWalletsInAscendingOrder(senderWallet.getId(), receiverWallet.getId()))
+                .thenReturn(new WalletService.LockedWallets(senderWallet, receiverWallet));
+
+        when(transferRepository.save(any(Transfer.class))).thenAnswer(i -> i.getArgument(0));
+        when(transferRepository.findByIdForUpdate(any())).thenAnswer(i -> {
+            Transfer t = new Transfer(i.getArgument(0), senderId, receiverId, new BigDecimal("100.00"), TransferType.TRANSFER, TransferStatus.PROCESSING);
+            return Optional.of(t);
+        });
+
+        DecisionResponse decision = new DecisionResponse("UNKNOWN_DECISION", null, false, UUID.randomUUID());
+        when(riskClient.evaluateTransfer(any())).thenReturn(decision);
+
+        TransferResponse response = transferService.createTransfer(senderId, request);
+
+        assertThat(response.status()).isEqualTo(TransferStatus.PENDING_REVIEW);
+        verify(outboxService).enqueue(any());
+    }
 }

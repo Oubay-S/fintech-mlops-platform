@@ -11,6 +11,7 @@ import com.fintech.transaction.domain.Wallet;
 import com.fintech.transaction.dto.CreatePaymentRequest;
 import com.fintech.transaction.dto.PaymentRequestResponse;
 import com.fintech.transaction.repository.PaymentRequestRepository;
+import com.fintech.transaction.repository.TransferRepository;
 import com.fintech.transaction.repository.WalletRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -44,6 +45,9 @@ class PaymentRequestServiceTest {
     private TransferService transferService;
 
     @Mock
+    private TransferRepository transferRepository;
+
+    @Mock
     private OutboxService outboxService;
 
     private PaymentRequestTxHelper txHelper;
@@ -56,7 +60,7 @@ class PaymentRequestServiceTest {
 
     @BeforeEach
     void setUp() {
-        txHelper = new PaymentRequestTxHelper(paymentRequestRepository);
+        txHelper = new PaymentRequestTxHelper(paymentRequestRepository, transferRepository, outboxService);
         paymentRequestService = new PaymentRequestService(
                 paymentRequestRepository,
                 walletRepository,

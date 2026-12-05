@@ -9,6 +9,7 @@ import com.fintech.transaction.domain.IdempotencyRecord;
 import com.fintech.transaction.repository.IdempotencyRecordRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -118,9 +119,17 @@ public class IdempotencyService {
             return Optional.of(new IdempotentReplayResult(record.getResponseStatus(), record.getResponseBody()));
         }
 
-        // Record key as in-progress
+        // Record key as in-progress (catch concurrent insert race cleanly)
         IdempotencyRecord newRecord = new IdempotencyRecord(key, userId, endpoint, requestHash);
-        idempotencyRecordRepository.save(newRecord);
+        try {
+            idempotencyRecordRepository.saveAndFlush(newRecord);
+        } catch (DataIntegrityViolationException ex) {
+            log.warn("Concurrent request raced on idempotency key {} for user {}", key, userId);
+            throw new BusinessException(
+                    ErrorCode.REQUEST_IN_PROGRESS,
+                    "A request with this idempotency key is currently being processed"
+            );
+        }
         return Optional.empty();
     }
 

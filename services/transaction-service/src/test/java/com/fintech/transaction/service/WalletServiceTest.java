@@ -17,7 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
@@ -46,7 +46,7 @@ class WalletServiceTest {
     @Mock
     private LedgerEntryRepository ledgerEntryRepository;
 
-    @InjectMocks
+    private WalletProvisioningHelper provisioningHelper;
     private WalletService walletService;
 
     private UUID userId;
@@ -54,6 +54,8 @@ class WalletServiceTest {
 
     @BeforeEach
     void setUp() {
+        provisioningHelper = new WalletProvisioningHelper(walletRepository, ledgerEntryRepository);
+        walletService = new WalletService(walletRepository, ledgerEntryRepository, provisioningHelper);
         userId = UUID.randomUUID();
         wallet = new Wallet(
                 UUID.randomUUID(),
@@ -158,12 +160,31 @@ class WalletServiceTest {
                 newUserId, "cust@test.com", "customer1", "+123", "CUSTOMER", "PERSONAL", "Cust One", Instant.now()
         );
         when(walletRepository.existsByUserId(newUserId)).thenReturn(false);
-        when(walletRepository.save(any(Wallet.class))).thenAnswer(i -> i.getArgument(0));
+        when(walletRepository.saveAndFlush(any(Wallet.class))).thenAnswer(i -> i.getArgument(0));
 
         walletService.provisionWallet(event);
 
-        verify(walletRepository).save(any(Wallet.class));
-        verify(ledgerEntryRepository).save(any(LedgerEntry.class));
+        verify(walletRepository).saveAndFlush(any(Wallet.class));
+        verify(ledgerEntryRepository).saveAndFlush(any(LedgerEntry.class));
+    }
+
+    @Test
+    @DisplayName("provisionWallet sets zero initial balance when role is AGENT even if accountKind is PERSONAL")
+    void testProvisionWalletAgentByRole() {
+        UUID agentId = UUID.randomUUID();
+        UserRegisteredEvent event = new UserRegisteredEvent(
+                agentId, "agent@test.com", "agent1", "+123", "AGENT", "PERSONAL", "Cash Agent", Instant.now()
+        );
+        when(walletRepository.existsByUserId(agentId)).thenReturn(false);
+        when(walletRepository.saveAndFlush(any(Wallet.class))).thenAnswer(i -> i.getArgument(0));
+
+        walletService.provisionWallet(event);
+
+        ArgumentCaptor<Wallet> captor = ArgumentCaptor.forClass(Wallet.class);
+        verify(walletRepository).saveAndFlush(captor.capture());
+        assertThat(captor.getValue().getOwnerKind()).isEqualTo(AccountKind.AGENT);
+        assertThat(captor.getValue().getBalance()).isEqualByComparingTo("0.00");
+        verify(ledgerEntryRepository, never()).saveAndFlush(any(LedgerEntry.class));
     }
 
     @Test

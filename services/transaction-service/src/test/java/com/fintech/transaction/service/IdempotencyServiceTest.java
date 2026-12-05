@@ -14,6 +14,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -56,7 +57,19 @@ class IdempotencyServiceTest {
                 idempotencyService.startOrReplay(key, userId, endpoint, "{\"amount\": 100}");
 
         assertThat(result).isEmpty();
-        verify(idempotencyRecordRepository).save(any(IdempotencyRecord.class));
+        verify(idempotencyRecordRepository).saveAndFlush(any(IdempotencyRecord.class));
+    }
+
+    @Test
+    @DisplayName("startOrReplay throws REQUEST_IN_PROGRESS on concurrent unique constraint race")
+    void testConcurrentInsertRace() {
+        when(idempotencyRecordRepository.findById(any(IdempotencyKeyId.class))).thenReturn(Optional.empty());
+        when(idempotencyRecordRepository.saveAndFlush(any(IdempotencyRecord.class)))
+                .thenThrow(new DataIntegrityViolationException("duplicate key"));
+
+        assertThatThrownBy(() -> idempotencyService.startOrReplay(key, userId, endpoint, "{\"amount\": 100}"))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.REQUEST_IN_PROGRESS);
     }
 
     @Test
