@@ -23,6 +23,7 @@
         <module>platform-starter</module>
         <module>auth-service</module>
         <module>customer-service</module>
+        <module>transaction-service</module>
     </modules>
 
     <properties>

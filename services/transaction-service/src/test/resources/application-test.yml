@@ -1,0 +1,44 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:transaction_db;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=KEY;INIT=CREATE SCHEMA IF NOT EXISTS transaction
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    properties:
+      hibernate:
+        default_schema: transaction
+  flyway:
+    enabled: false
+  rabbitmq:
+    listener:
+      simple:
+        auto-startup: false
+
+app:
+  jwt:
+    issuer: fintech-auth-test
+    audience: fintech-platform-test
+  messaging:
+    exchange: fintech.events
+    queues:
+      transaction-events: transaction.events
+  currency: USD
+  wallet:
+    initial-balance:
+      customer: 1000000.00
+      agent: 0.00
+  transfer:
+    max-amount: 10000000.00
+  request:
+    ttl-seconds: 120
+    max-per-minute: 5
+  reconciler:
+    stuck-after-seconds: 120
+  risk:
+    url: http://localhost:8084
+  security:
+    service-token:
+      enabled: false
