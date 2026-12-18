@@ -24,6 +24,10 @@ public interface TransferRepository extends JpaRepository<Transfer, UUID> {
 
     boolean existsByPaymentRequestId(UUID paymentRequestId);
 
+    Optional<Transfer> findFirstByPaymentRequestIdOrderByCreatedAtDesc(UUID paymentRequestId);
+
+    long countBySenderIdOrReceiverId(UUID senderId, UUID receiverId);
+
     @Query("SELECT t FROM Transfer t WHERE t.senderId = :userId OR t.receiverId = :userId ORDER BY t.createdAt DESC")
     Page<Transfer> findBySenderIdOrReceiverIdOrderByCreatedAtDesc(@Param("userId") UUID userId, Pageable pageable);
 

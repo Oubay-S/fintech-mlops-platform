@@ -38,11 +38,11 @@ public class AdminTransactionController {
     }
 
     @PostMapping("/wallets/{userId}/topup")
-    @Operation(summary = "Top up customer or agent wallet with simulated money (Idempotency-Key supported)")
+    @Operation(summary = "Top up customer or agent wallet with simulated money (Idempotency-Key required)")
     public ResponseEntity<?> topUpWallet(
             @PathVariable UUID userId,
             @Valid @RequestBody AdminTopUpRequest request,
-            @RequestHeader(value = "Idempotency-Key", required = false) UUID idempotencyKey
+            @RequestHeader("Idempotency-Key") UUID idempotencyKey
     ) {
         UUID adminId = SecurityUtils.getAuthenticatedUserId();
         if (adminId == null) {

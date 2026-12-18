@@ -56,7 +56,7 @@ public class IdempotencyService {
             Supplier<T> action
     ) {
         if (idempotencyKey == null) {
-            return ResponseEntity.status(successStatus).body(action.get());
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "Idempotency-Key header is required");
         }
 
         Optional<IdempotentReplayResult> replay = startOrReplay(idempotencyKey, userId, endpoint, requestPayload);

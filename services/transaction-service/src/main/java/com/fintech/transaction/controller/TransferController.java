@@ -44,7 +44,7 @@ public class TransferController {
     @Operation(summary = "Create a transfer (TRANSFER or CASH_OUT) with 2-phase execution and risk scoring")
     public ResponseEntity<?> createTransfer(
             @Valid @RequestBody CreateTransferRequest request,
-            @RequestHeader(value = "Idempotency-Key", required = false) UUID idempotencyKey
+            @RequestHeader("Idempotency-Key") UUID idempotencyKey
     ) {
         UUID senderId = SecurityUtils.getAuthenticatedUserId();
         if (senderId == null) {

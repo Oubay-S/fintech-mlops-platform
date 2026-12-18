@@ -9,6 +9,7 @@ import com.fintech.transaction.domain.Transfer;
 import com.fintech.transaction.domain.TransferStatus;
 import com.fintech.transaction.domain.TransferType;
 import com.fintech.transaction.domain.Wallet;
+import com.fintech.transaction.dto.ActivitySummaryResponse;
 import com.fintech.transaction.dto.CreateTransferRequest;
 import com.fintech.transaction.dto.DecisionResponse;
 import com.fintech.transaction.dto.ReviewOutcomeRequest;
@@ -23,9 +24,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -230,5 +233,23 @@ class TransferServiceTest {
 
         assertThat(response.status()).isEqualTo(TransferStatus.PENDING_REVIEW);
         verify(outboxService).enqueue(any());
+    }
+
+    @Test
+    @DisplayName("getActivitySummary returns true repository total count instead of capping at 10")
+    void testActivitySummaryUsesTrueTotalCount() {
+        List<Transfer> recentTen = java.util.Collections.nCopies(
+                10,
+                new Transfer(UUID.randomUUID(), senderId, receiverId, new BigDecimal("25.00"),
+                        TransferType.TRANSFER, TransferStatus.COMPLETED)
+        );
+        when(walletRepository.findByUserId(senderId)).thenReturn(Optional.of(senderWallet));
+        when(transferRepository.countBySenderIdOrReceiverId(senderId, senderId)).thenReturn(25L);
+        when(transferRepository.findRecentTransfersByUser(senderId, PageRequest.of(0, 10))).thenReturn(recentTen);
+
+        ActivitySummaryResponse summary = transferService.getActivitySummary(senderId);
+
+        assertThat(summary.totalTransfersCount()).isEqualTo(25L);
+        assertThat(summary.recentTransfers()).hasSize(10);
     }
 }

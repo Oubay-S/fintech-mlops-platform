@@ -69,4 +69,11 @@ public interface PaymentRequestRepository extends JpaRepository<PaymentRequest, 
     })
     @Query("SELECT p FROM PaymentRequest p WHERE p.status = 'PENDING' AND p.expiresAt < :now")
     List<PaymentRequest> findExpiredPendingRequestsForUpdate(@Param("now") Instant now, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @QueryHints({
+            @QueryHint(name = "jakarta.persistence.lock.timeout", value = "-2")
+    })
+    @Query("SELECT p FROM PaymentRequest p WHERE p.status = 'PROCESSING' AND p.transferId IS NULL AND p.updatedAt < :stuckBefore")
+    List<PaymentRequest> findStuckProcessingRequestsForUpdate(@Param("stuckBefore") Instant stuckBefore, Pageable pageable);
 }

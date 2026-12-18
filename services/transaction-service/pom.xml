@@ -15,7 +15,7 @@
     <artifactId>transaction-service</artifactId>
     <version>1.0.0-SNAPSHOT</version>
     <name>FinTech Platform Transaction Service</name>
-    <description>Core wallet, double-entry ledger, transfers, and payment requests microservice (Issue #4 / Task 4)</description>
+    <description>Core wallet, double-entry ledger, transfers, and payment requests microservice (Issue #3)</description>
 
     <dependencies>
         <!-- Shared platform starter (RFC 7807, Outbox, MDC Correlation, Observability, Platform Security) -->

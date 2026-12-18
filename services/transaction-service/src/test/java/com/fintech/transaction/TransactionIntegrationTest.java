@@ -6,6 +6,9 @@ import com.fintech.transaction.domain.AccountStatus;
 import com.fintech.transaction.domain.LedgerEntry;
 import com.fintech.transaction.domain.LedgerEntryType;
 import com.fintech.transaction.domain.PaymentRequest;
+import com.fintech.transaction.domain.PaymentRequestStatus;
+import com.fintech.transaction.domain.Transfer;
+import com.fintech.transaction.domain.TransferStatus;
 import com.fintech.transaction.domain.TransferType;
 import com.fintech.transaction.domain.Wallet;
 import com.fintech.transaction.dto.AdminTopUpRequest;
@@ -18,7 +21,9 @@ import com.fintech.transaction.repository.LedgerEntryRepository;
 import com.fintech.transaction.repository.PaymentRequestRepository;
 import com.fintech.transaction.repository.TransferRepository;
 import com.fintech.transaction.repository.WalletRepository;
+import com.fintech.transaction.job.PaymentRequestExpiryJob;
 import com.fintech.transaction.service.RiskClient;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -85,6 +90,12 @@ class TransactionIntegrationTest {
 
     @Autowired
     private IdempotencyRecordRepository idempotencyRecordRepository;
+
+    @Autowired
+    private PaymentRequestExpiryJob paymentRequestExpiryJob;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @MockitoBean
     private RiskClient riskClient;
@@ -226,6 +237,7 @@ class TransactionIntegrationTest {
 
         mockMvc.perform(post("/transfers")
                         .with(customerJwt(userAliceId))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isNotFound())
@@ -239,6 +251,7 @@ class TransactionIntegrationTest {
 
         mockMvc.perform(post("/transfers")
                         .with(customerJwt(userAliceId))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isUnprocessableEntity())
@@ -252,6 +265,7 @@ class TransactionIntegrationTest {
 
         mockMvc.perform(post("/transfers")
                         .with(customerJwt(userAliceId))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isCreated())
@@ -270,6 +284,7 @@ class TransactionIntegrationTest {
 
         String respStr = mockMvc.perform(post("/payment-requests")
                         .with(customerJwt(userBobId))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(createReq)))
                 .andExpect(status().isCreated())
@@ -292,7 +307,8 @@ class TransactionIntegrationTest {
 
         // 3. Alice accepts payment request
         mockMvc.perform(post("/payment-requests/{id}/accept", requestId)
-                        .with(customerJwt(userAliceId)))
+                        .with(customerJwt(userAliceId))
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"));
 
@@ -312,6 +328,7 @@ class TransactionIntegrationTest {
 
         mockMvc.perform(post("/admin/wallets/{userId}/topup", userBobId)
                         .with(adminJwt(adminId))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(topUpReq)))
                 .andExpect(status().isOk())
@@ -431,6 +448,7 @@ class TransactionIntegrationTest {
         CreateTransferRequest txReq = new CreateTransferRequest(userBobId, new BigDecimal("10.00"), TransferType.TRANSFER);
         mockMvc.perform(post("/transfers")
                         .with(customerJwt(userAliceId))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(txReq)))
                 .andExpect(status().isForbidden())
@@ -447,6 +465,7 @@ class TransactionIntegrationTest {
         CreatePaymentRequest createReq = new CreatePaymentRequest(userAliceId, new BigDecimal("100.00"), "Review test");
         String prJson = mockMvc.perform(post("/payment-requests")
                         .with(customerJwt(userBobId))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(createReq)))
                 .andExpect(status().isCreated())
@@ -454,7 +473,8 @@ class TransactionIntegrationTest {
         UUID requestId = UUID.fromString(objectMapper.readTree(prJson).path("id").asText());
 
         String txJson = mockMvc.perform(post("/payment-requests/{id}/accept", requestId)
-                        .with(customerJwt(userAliceId)))
+                        .with(customerJwt(userAliceId))
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PENDING_REVIEW"))
                 .andReturn().getResponse().getContentAsString();
@@ -485,7 +505,8 @@ class TransactionIntegrationTest {
         expiredPr = paymentRequestRepository.save(expiredPr);
 
         mockMvc.perform(post("/payment-requests/{id}/accept", expiredPr.getId())
-                        .with(customerJwt(userAliceId)))
+                        .with(customerJwt(userAliceId))
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REQUEST_EXPIRED"));
 
@@ -539,5 +560,73 @@ class TransactionIntegrationTest {
                         .content(malformedEvent))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    @DisplayName("Missing Idempotency-Key header returns 400 on all 4 money-changing POST endpoints")
+    void testMissingIdempotencyKeyReturns400() throws Exception {
+        CreateTransferRequest txReq = new CreateTransferRequest(userBobId, new BigDecimal("10.00"), TransferType.TRANSFER);
+        mockMvc.perform(post("/transfers")
+                        .with(customerJwt(userAliceId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(txReq)))
+                .andExpect(status().isBadRequest());
+
+        CreatePaymentRequest prReq = new CreatePaymentRequest(userAliceId, new BigDecimal("10.00"), "Test");
+        mockMvc.perform(post("/payment-requests")
+                        .with(customerJwt(userBobId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(prReq)))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/payment-requests/{id}/accept", UUID.randomUUID())
+                        .with(customerJwt(userAliceId)))
+                .andExpect(status().isBadRequest());
+
+        AdminTopUpRequest topUpReq = new AdminTopUpRequest(new BigDecimal("50.00"), "Topup");
+        mockMvc.perform(post("/admin/wallets/{userId}/topup", userBobId)
+                        .with(adminJwt(adminId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(topUpReq)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("GET /internal/users/{id}/activity-summary returns true totalTransfersCount beyond 10")
+    void testActivitySummaryTrueTotalCount() throws Exception {
+        for (int i = 0; i < 12; i++) {
+            Transfer t = new Transfer(UUID.randomUUID(), userAliceId, userBobId, new BigDecimal("1.00"),
+                    TransferType.TRANSFER, TransferStatus.COMPLETED);
+            transferRepository.save(t);
+        }
+
+        mockMvc.perform(get("/internal/users/{id}/activity-summary", userAliceId)
+                        .with(serviceJwt("risk-service")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalTransfersCount").value(12))
+                .andExpect(jsonPath("$.recentTransfers.length()").value(10));
+    }
+
+    @Test
+    @DisplayName("PaymentRequestExpiryJob recovers stuck PROCESSING payment request with no transfer")
+    void testStuckProcessingPaymentRequestRecovered() {
+        PaymentRequest stuckPr = new PaymentRequest(
+                UUID.randomUUID(), userBobId, userAliceId, new BigDecimal("45.00"), "Stuck mid-accept",
+                Instant.now().minus(5, ChronoUnit.MINUTES)
+        );
+        stuckPr.setStatus(PaymentRequestStatus.PROCESSING);
+        stuckPr = paymentRequestRepository.saveAndFlush(stuckPr);
+
+        // Backdate updated_at past stuck-after threshold (JPA @PrePersist sets updatedAt = now)
+        jdbcTemplate.update(
+                "UPDATE transaction.payment_requests SET updated_at = ? WHERE id = ?",
+                java.sql.Timestamp.from(Instant.now().minus(5, ChronoUnit.MINUTES)),
+                stuckPr.getId()
+        );
+
+        paymentRequestExpiryJob.expirePendingPaymentRequests();
+
+        PaymentRequest recovered = paymentRequestRepository.findById(stuckPr.getId()).orElseThrow();
+        assertThat(recovered.getStatus()).isEqualTo(PaymentRequestStatus.EXPIRED);
     }
 }

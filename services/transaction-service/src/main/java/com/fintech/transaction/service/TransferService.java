@@ -125,9 +125,10 @@ public class TransferService {
         BigDecimal balance = wallet != null ? wallet.getBalance() : BigDecimal.ZERO;
         BigDecimal held = wallet != null ? wallet.getHeldAmount() : BigDecimal.ZERO;
 
+        long totalTransfersCount = transferRepository.countBySenderIdOrReceiverId(userId, userId);
         List<Transfer> recent = transferRepository.findRecentTransfersByUser(userId, PageRequest.of(0, 10));
         List<TransferResponse> responses = recent.stream().map(TransferResponse::from).toList();
 
-        return new ActivitySummaryResponse(userId, balance, held, responses.size(), responses);
+        return new ActivitySummaryResponse(userId, balance, held, totalTransfersCount, responses);
     }
 }

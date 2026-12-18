@@ -42,10 +42,10 @@ public class PaymentRequestController {
     }
 
     @PostMapping
-    @Operation(summary = "Requester creates a live payment request with 2-minute TTL (Idempotency-Key supported)")
+    @Operation(summary = "Requester creates a live payment request with 2-minute TTL (Idempotency-Key required)")
     public ResponseEntity<?> createPaymentRequest(
             @Valid @RequestBody CreatePaymentRequest request,
-            @RequestHeader(value = "Idempotency-Key", required = false) UUID idempotencyKey
+            @RequestHeader("Idempotency-Key") UUID idempotencyKey
     ) {
         UUID requesterId = SecurityUtils.getAuthenticatedUserId();
         if (requesterId == null) {
@@ -90,7 +90,7 @@ public class PaymentRequestController {
     @Operation(summary = "Payer accepts live payment request before TTL expires, triggering transfer creation and risk scoring")
     public ResponseEntity<?> acceptPaymentRequest(
             @PathVariable UUID id,
-            @RequestHeader(value = "Idempotency-Key", required = false) UUID idempotencyKey
+            @RequestHeader("Idempotency-Key") UUID idempotencyKey
     ) {
         UUID payerId = SecurityUtils.getAuthenticatedUserId();
         if (payerId == null) {
