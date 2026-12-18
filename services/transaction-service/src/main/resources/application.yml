@@ -1,0 +1,69 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: transaction-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/fintech?currentSchema=transaction}
+    username: ${SPRING_DATASOURCE_USERNAME:fintech_user}
+    password: ${SPRING_DATASOURCE_PASSWORD:changeme_postgres}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: transaction
+  flyway:
+    enabled: true
+    schemas: transaction
+    default-schema: transaction
+    baseline-on-migrate: true
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME:guest}
+    password: ${SPRING_RABBITMQ_PASSWORD:guest}
+
+# Platform JWT Security configuration & Business Properties
+app:
+  jwt:
+    jwk-set-uri: ${APP_JWT_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+    issuer: ${APP_JWT_ISSUER:fintech-auth-service}
+    audience: ${APP_JWT_AUDIENCE:fintech-platform}
+  messaging:
+    exchange: fintech.events
+    queues:
+      transaction-events: transaction.events
+  currency: USD
+  wallet:
+    initial-balance:
+      customer: 1000000.00
+      agent: 0.00
+  transfer:
+    max-amount: 10000000.00
+  request:
+    ttl-seconds: 120
+    max-per-minute: 5
+  reconciler:
+    stuck-after-seconds: 120
+  risk:
+    url: ${APP_RISK_URL:http://localhost:8084}
+  security:
+    service-token:
+      enabled: false
+
+# Observability
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+  metrics:
+    tags:
+      service: ${spring.application.name}
