@@ -106,8 +106,8 @@ class TransferServiceTest {
     void testCreateTransferApproved() {
         CreateTransferRequest request = new CreateTransferRequest(receiverId, new BigDecimal("200.00"), TransferType.TRANSFER);
 
-        when(walletRepository.findByUserId(senderId)).thenReturn(Optional.of(senderWallet));
-        when(walletRepository.findByUserId(receiverId)).thenReturn(Optional.of(receiverWallet));
+        when(walletRepository.findIdByUserId(senderId)).thenReturn(Optional.of(senderWallet.getId()));
+        when(walletRepository.findIdByUserId(receiverId)).thenReturn(Optional.of(receiverWallet.getId()));
         when(walletService.lockWalletsInAscendingOrder(senderWallet.getId(), receiverWallet.getId()))
                 .thenReturn(new WalletService.LockedWallets(senderWallet, receiverWallet));
 
@@ -142,8 +142,8 @@ class TransferServiceTest {
     void testInsufficientFunds() {
         CreateTransferRequest request = new CreateTransferRequest(receiverId, new BigDecimal("2000.00"), TransferType.TRANSFER);
 
-        when(walletRepository.findByUserId(senderId)).thenReturn(Optional.of(senderWallet));
-        when(walletRepository.findByUserId(receiverId)).thenReturn(Optional.of(receiverWallet));
+        when(walletRepository.findIdByUserId(senderId)).thenReturn(Optional.of(senderWallet.getId()));
+        when(walletRepository.findIdByUserId(receiverId)).thenReturn(Optional.of(receiverWallet.getId()));
         when(walletService.lockWalletsInAscendingOrder(senderWallet.getId(), receiverWallet.getId()))
                 .thenReturn(new WalletService.LockedWallets(senderWallet, receiverWallet));
 
@@ -157,8 +157,8 @@ class TransferServiceTest {
     void testCashOutToNonAgent() {
         CreateTransferRequest request = new CreateTransferRequest(receiverId, new BigDecimal("100.00"), TransferType.CASH_OUT);
 
-        when(walletRepository.findByUserId(senderId)).thenReturn(Optional.of(senderWallet));
-        when(walletRepository.findByUserId(receiverId)).thenReturn(Optional.of(receiverWallet));
+        when(walletRepository.findIdByUserId(senderId)).thenReturn(Optional.of(senderWallet.getId()));
+        when(walletRepository.findIdByUserId(receiverId)).thenReturn(Optional.of(receiverWallet.getId()));
         when(walletService.lockWalletsInAscendingOrder(senderWallet.getId(), receiverWallet.getId()))
                 .thenReturn(new WalletService.LockedWallets(senderWallet, receiverWallet));
 
@@ -172,8 +172,8 @@ class TransferServiceTest {
     void testTransferPendingReview() {
         CreateTransferRequest request = new CreateTransferRequest(receiverId, new BigDecimal("100.00"), TransferType.TRANSFER);
 
-        when(walletRepository.findByUserId(senderId)).thenReturn(Optional.of(senderWallet));
-        when(walletRepository.findByUserId(receiverId)).thenReturn(Optional.of(receiverWallet));
+        when(walletRepository.findIdByUserId(senderId)).thenReturn(Optional.of(senderWallet.getId()));
+        when(walletRepository.findIdByUserId(receiverId)).thenReturn(Optional.of(receiverWallet.getId()));
         when(walletService.lockWalletsInAscendingOrder(senderWallet.getId(), receiverWallet.getId()))
                 .thenReturn(new WalletService.LockedWallets(senderWallet, receiverWallet));
 
@@ -200,8 +200,8 @@ class TransferServiceTest {
         Transfer transfer = new Transfer(transferId, senderId, receiverId, new BigDecimal("100.00"), TransferType.TRANSFER, TransferStatus.PENDING_REVIEW);
 
         when(transferRepository.findByIdForUpdate(transferId)).thenReturn(Optional.of(transfer));
-        when(walletRepository.findByUserId(senderId)).thenReturn(Optional.of(senderWallet));
-        when(walletRepository.findByUserId(receiverId)).thenReturn(Optional.of(receiverWallet));
+        when(walletRepository.findIdByUserId(senderId)).thenReturn(Optional.of(senderWallet.getId()));
+        when(walletRepository.findIdByUserId(receiverId)).thenReturn(Optional.of(receiverWallet.getId()));
         when(walletService.lockWalletsInAscendingOrder(senderWallet.getId(), receiverWallet.getId()))
                 .thenReturn(new WalletService.LockedWallets(senderWallet, receiverWallet));
 
@@ -215,8 +215,8 @@ class TransferServiceTest {
     void testUnrecognizedDecisionFallback() {
         CreateTransferRequest request = new CreateTransferRequest(receiverId, new BigDecimal("100.00"), TransferType.TRANSFER);
 
-        when(walletRepository.findByUserId(senderId)).thenReturn(Optional.of(senderWallet));
-        when(walletRepository.findByUserId(receiverId)).thenReturn(Optional.of(receiverWallet));
+        when(walletRepository.findIdByUserId(senderId)).thenReturn(Optional.of(senderWallet.getId()));
+        when(walletRepository.findIdByUserId(receiverId)).thenReturn(Optional.of(receiverWallet.getId()));
         when(walletService.lockWalletsInAscendingOrder(senderWallet.getId(), receiverWallet.getId()))
                 .thenReturn(new WalletService.LockedWallets(senderWallet, receiverWallet));
 
@@ -251,5 +251,47 @@ class TransferServiceTest {
 
         assertThat(summary.totalTransfersCount()).isEqualTo(25L);
         assertThat(summary.recentTransfers()).hasSize(10);
+    }
+
+    @Test
+    @DisplayName("APPROVED settlement writes RELEASE entry with pre-debit balance_after before DEBIT")
+    void testReleaseEntryCarriesPreDebitBalanceAfter() {
+        UUID transferId = UUID.randomUUID();
+        senderWallet.setBalance(new BigDecimal("1000.00"));
+        senderWallet.setHeldAmount(new BigDecimal("150.00"));
+        receiverWallet.setBalance(new BigDecimal("500.00"));
+
+        Transfer transfer = new Transfer(
+                transferId, senderId, receiverId, new BigDecimal("150.00"),
+                TransferType.TRANSFER, TransferStatus.PROCESSING
+        );
+        when(transferRepository.findByIdForUpdate(transferId)).thenReturn(Optional.of(transfer));
+        when(walletRepository.findIdByUserId(senderId)).thenReturn(Optional.of(senderWallet.getId()));
+        when(walletRepository.findIdByUserId(receiverId)).thenReturn(Optional.of(receiverWallet.getId()));
+        when(walletService.lockWalletsInAscendingOrder(senderWallet.getId(), receiverWallet.getId()))
+                .thenReturn(new WalletService.LockedWallets(senderWallet, receiverWallet));
+
+        org.mockito.ArgumentCaptor<com.fintech.transaction.domain.LedgerEntry> captor =
+                org.mockito.ArgumentCaptor.forClass(com.fintech.transaction.domain.LedgerEntry.class);
+
+        TransferResponse response = transferTxService.executeTx2(
+                transferId, new DecisionResponse("APPROVED", null, false, UUID.randomUUID())
+        );
+
+        assertThat(response.status()).isEqualTo(TransferStatus.COMPLETED);
+        verify(ledgerEntryRepository, org.mockito.Mockito.times(3)).save(captor.capture());
+
+        List<com.fintech.transaction.domain.LedgerEntry> entries = captor.getAllValues();
+        com.fintech.transaction.domain.LedgerEntry releaseEntry = entries.stream()
+                .filter(e -> e.getType() == com.fintech.transaction.domain.LedgerEntryType.RELEASE)
+                .findFirst().orElseThrow();
+        com.fintech.transaction.domain.LedgerEntry debitEntry = entries.stream()
+                .filter(e -> e.getType() == com.fintech.transaction.domain.LedgerEntryType.DEBIT)
+                .findFirst().orElseThrow();
+
+        assertThat(releaseEntry.getBalanceAfter()).isEqualByComparingTo("1000.00");
+        assertThat(releaseEntry.getHeldAfter()).isEqualByComparingTo("0.00");
+        assertThat(debitEntry.getBalanceAfter()).isEqualByComparingTo("850.00");
+        assertThat(debitEntry.getHeldAfter()).isEqualByComparingTo("0.00");
     }
 }

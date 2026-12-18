@@ -3,14 +3,12 @@ package com.fintech.transaction.job;
 import com.fintech.transaction.domain.Transfer;
 import com.fintech.transaction.dto.DecisionRequest;
 import com.fintech.transaction.dto.DecisionResponse;
-import com.fintech.transaction.repository.TransferRepository;
 import com.fintech.transaction.repository.WalletRepository;
 import com.fintech.transaction.service.RiskClient;
 import com.fintech.transaction.service.TransferService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -24,7 +22,7 @@ public class StuckTransferReconciler {
 
     private static final Logger log = LoggerFactory.getLogger(StuckTransferReconciler.class);
 
-    private final TransferRepository transferRepository;
+    private final StuckTransferClaimService claimService;
     private final WalletRepository walletRepository;
     private final RiskClient riskClient;
     private final TransferService transferService;
@@ -32,11 +30,11 @@ public class StuckTransferReconciler {
     @Value("${app.reconciler.stuck-after-seconds:120}")
     private long stuckAfterSeconds;
 
-    public StuckTransferReconciler(TransferRepository transferRepository,
+    public StuckTransferReconciler(StuckTransferClaimService claimService,
                                    WalletRepository walletRepository,
                                    RiskClient riskClient,
                                    TransferService transferService) {
-        this.transferRepository = transferRepository;
+        this.claimService = claimService;
         this.walletRepository = walletRepository;
         this.riskClient = riskClient;
         this.transferService = transferService;
@@ -45,7 +43,7 @@ public class StuckTransferReconciler {
     @Scheduled(fixedDelayString = "${app.reconciler.interval-ms:30000}")
     public void reconcileStuckTransfers() {
         Instant threshold = Instant.now().minus(stuckAfterSeconds, ChronoUnit.SECONDS);
-        List<Transfer> stuckTransfers = transferRepository.findStuckProcessingTransfers(threshold, PageRequest.of(0, 50));
+        List<Transfer> stuckTransfers = claimService.claimStuckTransfers(threshold, 50);
 
         if (stuckTransfers.isEmpty()) {
             return;

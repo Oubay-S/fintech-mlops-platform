@@ -51,13 +51,14 @@ public class TransferController {
             throw new BusinessException(ErrorCode.UNAUTHENTICATED, "User must be authenticated");
         }
 
-        return idempotencyService.executeIdempotent(
+        return idempotencyService.executeTransferIdempotent(
                 idempotencyKey,
                 senderId,
                 "/transfers",
                 request,
                 HttpStatus.CREATED,
-                () -> transferService.createTransfer(senderId, request)
+                keyId -> transferService.createTransfer(senderId, request, keyId),
+                transferService::lookupTransferForIdempotencyRecovery
         );
     }
 

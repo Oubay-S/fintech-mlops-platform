@@ -61,6 +61,8 @@ public interface PaymentRequestRepository extends JpaRepository<PaymentRequest, 
 
     boolean existsByRequesterIdAndPayerIdAndStatus(UUID requesterId, UUID payerId, PaymentRequestStatus status);
 
+    Optional<PaymentRequest> findByRequesterIdAndPayerIdAndStatus(UUID requesterId, UUID payerId, PaymentRequestStatus status);
+
     long countByRequesterIdAndCreatedAtAfter(UUID requesterId, Instant threshold);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

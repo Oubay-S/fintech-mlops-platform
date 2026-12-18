@@ -1,5 +1,6 @@
 package com.fintech.transaction.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fintech.platform.error.BusinessException;
@@ -10,11 +11,13 @@ import com.fintech.transaction.dto.CustomerProfileUpdatedEvent;
 import com.fintech.transaction.dto.UserRegisteredEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.UUID;
 
 @Component
@@ -42,8 +45,11 @@ public class TransactionEventListener {
             JsonNode dataNode = root.path("data");
 
             handleEvent(eventType, dataNode);
+        } catch (BusinessException | JsonProcessingException | IllegalArgumentException | DateTimeParseException e) {
+            log.error("Poison transaction AMQP event rejected to DLQ: {}", messagePayload, e);
+            throw new AmqpRejectAndDontRequeueException("Poison event payload rejected to DLQ", e);
         } catch (Exception e) {
-            log.error("Failed to process transaction AMQP event payload: {}", messagePayload, e);
+            log.error("Transient failure processing transaction AMQP event payload: {}", messagePayload, e);
             throw new RuntimeException("Error processing event message", e);
         }
     }

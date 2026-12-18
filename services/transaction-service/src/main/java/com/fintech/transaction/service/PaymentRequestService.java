@@ -13,13 +13,18 @@ import com.fintech.transaction.domain.Wallet;
 import com.fintech.transaction.dto.CreatePaymentRequest;
 import com.fintech.transaction.dto.CreateTransferRequest;
 import com.fintech.transaction.dto.PaymentRequestCreatedEvent;
+import com.fintech.transaction.dto.PaymentRequestExpiredEvent;
 import com.fintech.transaction.dto.PaymentRequestResponse;
 import com.fintech.transaction.dto.TransferResponse;
+import com.fintech.transaction.metrics.TransactionMetrics;
 import com.fintech.transaction.repository.PaymentRequestRepository;
 import com.fintech.transaction.repository.WalletRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -28,6 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -40,6 +46,7 @@ public class PaymentRequestService {
     private final TransferService transferService;
     private final PaymentRequestTxHelper txHelper;
     private final OutboxService outboxService;
+    private final TransactionMetrics metrics;
 
     @Value("${app.request.ttl-seconds:120}")
     private long requestTtlSeconds;
@@ -60,6 +67,22 @@ public class PaymentRequestService {
         this.transferService = transferService;
         this.txHelper = txHelper;
         this.outboxService = outboxService;
+        this.metrics = null;
+    }
+
+    @Autowired
+    public PaymentRequestService(PaymentRequestRepository paymentRequestRepository,
+                                 WalletRepository walletRepository,
+                                 TransferService transferService,
+                                 PaymentRequestTxHelper txHelper,
+                                 OutboxService outboxService,
+                                 ObjectProvider<TransactionMetrics> metricsProvider) {
+        this.paymentRequestRepository = paymentRequestRepository;
+        this.walletRepository = walletRepository;
+        this.transferService = transferService;
+        this.txHelper = txHelper;
+        this.outboxService = outboxService;
+        this.metrics = metricsProvider != null ? metricsProvider.getIfAvailable() : null;
     }
 
     /**
@@ -81,15 +104,8 @@ public class PaymentRequestService {
             throw new BusinessException(ErrorCode.LIMIT_EXCEEDED, "Amount exceeds max limit of " + maxTransferAmount);
         }
 
-        // Abuse rate-limit: at most N creations per minute per user
-        Instant oneMinuteAgo = Instant.now().minus(1, ChronoUnit.MINUTES);
-        long recentCount = paymentRequestRepository.countByRequesterIdAndCreatedAtAfter(requesterId, oneMinuteAgo);
-        if (recentCount >= maxRequestsPerMinute) {
-            throw new BusinessException(ErrorCode.RATE_LIMITED, "Exceeded maximum of 5 payment requests per minute");
-        }
-
-        // Verify wallets and ensure neither party is a Cash Agent
-        Wallet requesterWallet = walletRepository.findByUserId(requesterId)
+        // Serialize concurrent creations per requester by locking the requester wallet before rate-limit count
+        Wallet requesterWallet = walletRepository.findByUserIdForUpdate(requesterId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROVISIONING, "Requester wallet not found"));
         Wallet payerWallet = walletRepository.findByUserId(request.payerId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.RECEIVER_NOT_FOUND, "Payer wallet not found"));
@@ -98,12 +114,44 @@ public class PaymentRequestService {
             throw new BusinessException(ErrorCode.INVALID_RECEIVER_KIND, "Cash agents cannot participate in payment requests");
         }
 
-        // Only one active PENDING request permitted per (requester, payer) pair
-        if (paymentRequestRepository.existsByRequesterIdAndPayerIdAndStatus(requesterId, request.payerId(), PaymentRequestStatus.PENDING)) {
-            throw new BusinessException(ErrorCode.INVALID_STATE_TRANSITION, "A pending payment request already exists between requester and payer");
+        // Abuse rate-limit: at most N creations per minute per user
+        Instant now = Instant.now();
+        Instant oneMinuteAgo = now.minus(1, ChronoUnit.MINUTES);
+        long recentCount = paymentRequestRepository.countByRequesterIdAndCreatedAtAfter(requesterId, oneMinuteAgo);
+        if (recentCount >= maxRequestsPerMinute) {
+            throw new BusinessException(ErrorCode.RATE_LIMITED,
+                    "Exceeded maximum of " + maxRequestsPerMinute + " payment requests per minute");
         }
 
-        Instant expiresAt = Instant.now().plus(requestTtlSeconds, ChronoUnit.SECONDS);
+        // Only one active PENDING request permitted per (requester, payer) pair.
+        // If an existing PENDING row is already past its TTL, expire it immediately so the new request can proceed.
+        Optional<PaymentRequest> existingPendingOpt = paymentRequestRepository
+                .findByRequesterIdAndPayerIdAndStatus(requesterId, request.payerId(), PaymentRequestStatus.PENDING);
+        if (existingPendingOpt.isPresent()) {
+            PaymentRequest existingPending = existingPendingOpt.get();
+            if (!existingPending.isExpired(now)) {
+                throw new BusinessException(ErrorCode.INVALID_STATE_TRANSITION,
+                        "A pending payment request already exists between requester and payer");
+            }
+            existingPending.setStatus(PaymentRequestStatus.EXPIRED);
+            paymentRequestRepository.saveAndFlush(existingPending);
+            outboxService.enqueue(new EventEnvelope<>(
+                    UUID.randomUUID(),
+                    "transaction.payment_request.expired",
+                    now,
+                    CorrelationContext.getCorrelationId(),
+                    new EventEnvelope.Actor(requesterId, "CUSTOMER"),
+                    new EventEnvelope.Resource("PAYMENT_REQUEST", existingPending.getId()),
+                    new PaymentRequestExpiredEvent(existingPending.getId(), requesterId, request.payerId(), now)
+            ));
+            recordStatus(PaymentRequestStatus.EXPIRED);
+        } else if (paymentRequestRepository.existsByRequesterIdAndPayerIdAndStatus(
+                requesterId, request.payerId(), PaymentRequestStatus.PENDING)) {
+            throw new BusinessException(ErrorCode.INVALID_STATE_TRANSITION,
+                    "A pending payment request already exists between requester and payer");
+        }
+
+        Instant expiresAt = now.plus(requestTtlSeconds, ChronoUnit.SECONDS);
         PaymentRequest paymentRequest = new PaymentRequest(
                 UUID.randomUUID(),
                 requesterId,
@@ -112,7 +160,13 @@ public class PaymentRequestService {
                 request.note(),
                 expiresAt
         );
-        paymentRequest = paymentRequestRepository.save(paymentRequest);
+        try {
+            paymentRequest = paymentRequestRepository.saveAndFlush(paymentRequest);
+        } catch (DataIntegrityViolationException ex) {
+            throw new BusinessException(ErrorCode.INVALID_STATE_TRANSITION,
+                    "A pending payment request already exists between requester and payer");
+        }
+        recordStatus(PaymentRequestStatus.PENDING);
 
         // Outbox event
         outboxService.enqueue(new EventEnvelope<>(
@@ -231,5 +285,11 @@ public class PaymentRequestService {
         }
         log.info("Payment request {} cancelled by requester {}", requestId, requesterId);
         return PaymentRequestResponse.from(result.request(), Instant.now());
+    }
+
+    private void recordStatus(PaymentRequestStatus status) {
+        if (metrics != null) {
+            metrics.recordPaymentRequestTransition(status);
+        }
     }
 }
