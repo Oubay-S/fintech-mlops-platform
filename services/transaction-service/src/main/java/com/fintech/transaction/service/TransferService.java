@@ -2,7 +2,9 @@ package com.fintech.transaction.service;
 
 import com.fintech.platform.error.BusinessException;
 import com.fintech.platform.error.ErrorCode;
+import com.fintech.transaction.domain.IdempotencyKeyId;
 import com.fintech.transaction.domain.Transfer;
+import com.fintech.transaction.domain.TransferStatus;
 import com.fintech.transaction.domain.Wallet;
 import com.fintech.transaction.dto.ActivitySummaryResponse;
 import com.fintech.transaction.dto.CreateTransferRequest;
@@ -21,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -51,14 +54,25 @@ public class TransferService {
      * Tx2: Apply decision (RELEASE+DEBIT+CREDIT or RELEASE+REJECT or KEEP_HOLD).
      */
     public TransferResponse createTransfer(UUID senderId, CreateTransferRequest request) {
-        return createTransferInternal(senderId, request, null);
+        return createTransferInternal(senderId, request, null, null);
+    }
+
+    public TransferResponse createTransfer(UUID senderId, CreateTransferRequest request, IdempotencyKeyId idempotencyKeyId) {
+        return createTransferInternal(senderId, request, null, idempotencyKeyId);
     }
 
     public TransferResponse createTransferInternal(UUID senderId, CreateTransferRequest request, UUID paymentRequestId) {
+        return createTransferInternal(senderId, request, paymentRequestId, null);
+    }
+
+    public TransferResponse createTransferInternal(UUID senderId,
+                                                   CreateTransferRequest request,
+                                                   UUID paymentRequestId,
+                                                   IdempotencyKeyId idempotencyKeyId) {
         validateTransferRequest(senderId, request);
 
         // Phase 1: Tx1 - Funds check and hold (commits immediately via TransferTxService)
-        TransferTxService.Tx1Result tx1Result = transferTxService.executeTx1(senderId, request, paymentRequestId);
+        TransferTxService.Tx1Result tx1Result = transferTxService.executeTx1(senderId, request, paymentRequestId, idempotencyKeyId);
 
         // Call Risk service outside any DB transaction
         DecisionRequest decisionRequest = new DecisionRequest(
@@ -76,6 +90,15 @@ public class TransferService {
 
         // Phase 2: Tx2 - Apply decision (commits immediately via TransferTxService)
         return transferTxService.executeTx2(tx1Result.transferId(), decision);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<IdempotencyService.RecoveredTransfer<TransferResponse>> lookupTransferForIdempotencyRecovery(UUID transferId) {
+        return transferRepository.findById(transferId)
+                .map(transfer -> {
+                    boolean finalized = transfer.getStatus() != TransferStatus.PROCESSING;
+                    return new IdempotencyService.RecoveredTransfer<>(finalized, TransferResponse.from(transfer));
+                });
     }
 
     public TransferResponse executeTx2(UUID transferId, DecisionResponse decision) {

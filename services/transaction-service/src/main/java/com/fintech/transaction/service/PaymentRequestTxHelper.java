@@ -10,10 +10,13 @@ import com.fintech.transaction.domain.PaymentRequestStatus;
 import com.fintech.transaction.dto.PaymentRequestCancelledEvent;
 import com.fintech.transaction.dto.PaymentRequestDeclinedEvent;
 import com.fintech.transaction.dto.TransferResponse;
+import com.fintech.transaction.metrics.TransactionMetrics;
 import com.fintech.transaction.repository.PaymentRequestRepository;
 import com.fintech.transaction.repository.TransferRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +38,7 @@ public class PaymentRequestTxHelper {
     private final PaymentRequestRepository paymentRequestRepository;
     private final TransferRepository transferRepository;
     private final OutboxService outboxService;
+    private final TransactionMetrics metrics;
 
     public PaymentRequestTxHelper(PaymentRequestRepository paymentRequestRepository,
                                   TransferRepository transferRepository,
@@ -42,6 +46,18 @@ public class PaymentRequestTxHelper {
         this.paymentRequestRepository = paymentRequestRepository;
         this.transferRepository = transferRepository;
         this.outboxService = outboxService;
+        this.metrics = null;
+    }
+
+    @Autowired
+    public PaymentRequestTxHelper(PaymentRequestRepository paymentRequestRepository,
+                                  TransferRepository transferRepository,
+                                  OutboxService outboxService,
+                                  ObjectProvider<TransactionMetrics> metricsProvider) {
+        this.paymentRequestRepository = paymentRequestRepository;
+        this.transferRepository = transferRepository;
+        this.outboxService = outboxService;
+        this.metrics = metricsProvider != null ? metricsProvider.getIfAvailable() : null;
     }
 
     public record BeginAcceptResult(boolean expired, UUID requesterId, BigDecimal amount) {
@@ -67,11 +83,13 @@ public class PaymentRequestTxHelper {
         if (req.isExpired(Instant.now())) {
             req.setStatus(PaymentRequestStatus.EXPIRED);
             paymentRequestRepository.save(req);
+            recordStatus(PaymentRequestStatus.EXPIRED);
             return new BeginAcceptResult(true, req.getRequesterId(), req.getAmount());
         }
 
         req.setStatus(PaymentRequestStatus.PROCESSING);
         paymentRequestRepository.save(req);
+        recordStatus(PaymentRequestStatus.PROCESSING);
         return new BeginAcceptResult(false, req.getRequesterId(), req.getAmount());
     }
 
@@ -89,6 +107,7 @@ public class PaymentRequestTxHelper {
             if (req.getStatus() == PaymentRequestStatus.PROCESSING) {
                 req.setStatus(PaymentRequestStatus.PENDING);
                 paymentRequestRepository.save(req);
+                recordStatus(PaymentRequestStatus.PENDING);
             }
         });
     }
@@ -96,6 +115,7 @@ public class PaymentRequestTxHelper {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void linkTransferResult(UUID requestId, TransferResponse transferResponse) {
         paymentRequestRepository.findByIdForUpdate(requestId).ifPresent(req -> {
+            PaymentRequestStatus previous = req.getStatus();
             req.setTransferId(transferResponse.id());
             if (transferResponse.status() != null) {
                 switch (transferResponse.status()) {
@@ -105,6 +125,9 @@ public class PaymentRequestTxHelper {
                 }
             }
             paymentRequestRepository.save(req);
+            if (previous != req.getStatus()) {
+                recordStatus(req.getStatus());
+            }
         });
     }
 
@@ -125,11 +148,13 @@ public class PaymentRequestTxHelper {
         if (req.isExpired(Instant.now())) {
             req.setStatus(PaymentRequestStatus.EXPIRED);
             req = paymentRequestRepository.save(req);
+            recordStatus(PaymentRequestStatus.EXPIRED);
             return new TransitionResult(true, req);
         }
 
         req.setStatus(PaymentRequestStatus.DECLINED);
         req = paymentRequestRepository.save(req);
+        recordStatus(PaymentRequestStatus.DECLINED);
 
         outboxService.enqueue(new EventEnvelope<>(
                 UUID.randomUUID(),
@@ -161,11 +186,13 @@ public class PaymentRequestTxHelper {
         if (req.isExpired(Instant.now())) {
             req.setStatus(PaymentRequestStatus.EXPIRED);
             req = paymentRequestRepository.save(req);
+            recordStatus(PaymentRequestStatus.EXPIRED);
             return new TransitionResult(true, req);
         }
 
         req.setStatus(PaymentRequestStatus.CANCELLED);
         req = paymentRequestRepository.save(req);
+        recordStatus(PaymentRequestStatus.CANCELLED);
 
         outboxService.enqueue(new EventEnvelope<>(
                 UUID.randomUUID(),
@@ -178,5 +205,11 @@ public class PaymentRequestTxHelper {
         ));
 
         return new TransitionResult(false, req);
+    }
+
+    private void recordStatus(PaymentRequestStatus status) {
+        if (metrics != null) {
+            metrics.recordPaymentRequestTransition(status);
+        }
     }
 }

@@ -8,10 +8,13 @@ import com.fintech.transaction.domain.PaymentRequestStatus;
 import com.fintech.transaction.domain.Transfer;
 import com.fintech.transaction.domain.TransferStatus;
 import com.fintech.transaction.dto.PaymentRequestExpiredEvent;
+import com.fintech.transaction.metrics.TransactionMetrics;
 import com.fintech.transaction.repository.PaymentRequestRepository;
 import com.fintech.transaction.repository.TransferRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -32,6 +35,7 @@ public class PaymentRequestExpiryJob {
     private final PaymentRequestRepository paymentRequestRepository;
     private final TransferRepository transferRepository;
     private final OutboxService outboxService;
+    private final TransactionMetrics metrics;
 
     @Value("${app.reconciler.stuck-after-seconds:120}")
     private long stuckAfterSeconds;
@@ -42,6 +46,18 @@ public class PaymentRequestExpiryJob {
         this.paymentRequestRepository = paymentRequestRepository;
         this.transferRepository = transferRepository;
         this.outboxService = outboxService;
+        this.metrics = null;
+    }
+
+    @Autowired
+    public PaymentRequestExpiryJob(PaymentRequestRepository paymentRequestRepository,
+                                   TransferRepository transferRepository,
+                                   OutboxService outboxService,
+                                   ObjectProvider<TransactionMetrics> metricsProvider) {
+        this.paymentRequestRepository = paymentRequestRepository;
+        this.transferRepository = transferRepository;
+        this.outboxService = outboxService;
+        this.metrics = metricsProvider != null ? metricsProvider.getIfAvailable() : null;
     }
 
     @Scheduled(fixedDelayString = "${app.request.expiry-check-ms:30000}")
@@ -93,8 +109,10 @@ public class PaymentRequestExpiryJob {
                 req.setTransferId(transfer.getId());
                 if (transfer.getStatus() == TransferStatus.COMPLETED) {
                     req.setStatus(PaymentRequestStatus.COMPLETED);
+                    recordStatus(PaymentRequestStatus.COMPLETED);
                 } else if (transfer.getStatus() == TransferStatus.REJECTED) {
                     req.setStatus(PaymentRequestStatus.REJECTED);
+                    recordStatus(PaymentRequestStatus.REJECTED);
                 }
                 paymentRequestRepository.save(req);
                 log.info("Healed PROCESSING payment request {} with existing transfer {} (status={})",
@@ -107,6 +125,7 @@ public class PaymentRequestExpiryJob {
             } else {
                 req.setStatus(PaymentRequestStatus.PENDING);
                 paymentRequestRepository.save(req);
+                recordStatus(PaymentRequestStatus.PENDING);
                 log.info("Reverted stuck PROCESSING payment request {} back to PENDING (no transfer created, TTL remaining)",
                         req.getId());
             }
@@ -116,6 +135,7 @@ public class PaymentRequestExpiryJob {
     private void markExpiredAndNotify(PaymentRequest req, Instant now) {
         req.setStatus(PaymentRequestStatus.EXPIRED);
         paymentRequestRepository.save(req);
+        recordStatus(PaymentRequestStatus.EXPIRED);
 
         outboxService.enqueue(new EventEnvelope<>(
                 UUID.randomUUID(),
@@ -126,5 +146,11 @@ public class PaymentRequestExpiryJob {
                 new EventEnvelope.Resource("PAYMENT_REQUEST", req.getId()),
                 new PaymentRequestExpiredEvent(req.getId(), req.getRequesterId(), req.getPayerId(), now)
         ));
+    }
+
+    private void recordStatus(PaymentRequestStatus status) {
+        if (metrics != null) {
+            metrics.recordPaymentRequestTransition(status);
+        }
     }
 }

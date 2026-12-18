@@ -91,12 +91,14 @@ class PaymentRequestServiceTest {
     void testCreateSuccess() {
         CreatePaymentRequest request = new CreatePaymentRequest(payerId, new BigDecimal("150.00"), "Lunch");
 
-        when(paymentRequestRepository.countByRequesterIdAndCreatedAtAfter(any(), any())).thenReturn(0L);
-        when(walletRepository.findByUserId(requesterId)).thenReturn(Optional.of(requesterWallet));
+        when(walletRepository.findByUserIdForUpdate(requesterId)).thenReturn(Optional.of(requesterWallet));
         when(walletRepository.findByUserId(payerId)).thenReturn(Optional.of(payerWallet));
+        when(paymentRequestRepository.countByRequesterIdAndCreatedAtAfter(any(), any())).thenReturn(0L);
+        when(paymentRequestRepository.findByRequesterIdAndPayerIdAndStatus(requesterId, payerId, PaymentRequestStatus.PENDING))
+                .thenReturn(Optional.empty());
         when(paymentRequestRepository.existsByRequesterIdAndPayerIdAndStatus(requesterId, payerId, PaymentRequestStatus.PENDING))
                 .thenReturn(false);
-        when(paymentRequestRepository.save(any(PaymentRequest.class))).thenAnswer(i -> i.getArgument(0));
+        when(paymentRequestRepository.saveAndFlush(any(PaymentRequest.class))).thenAnswer(i -> i.getArgument(0));
 
         PaymentRequestResponse response = paymentRequestService.createPaymentRequest(requesterId, request);
 
@@ -112,6 +114,8 @@ class PaymentRequestServiceTest {
     void testRateLimit() {
         CreatePaymentRequest request = new CreatePaymentRequest(payerId, new BigDecimal("50.00"), "Rate limit test");
 
+        when(walletRepository.findByUserIdForUpdate(requesterId)).thenReturn(Optional.of(requesterWallet));
+        when(walletRepository.findByUserId(payerId)).thenReturn(Optional.of(payerWallet));
         when(paymentRequestRepository.countByRequesterIdAndCreatedAtAfter(any(), any())).thenReturn(5L);
 
         assertThatThrownBy(() -> paymentRequestService.createPaymentRequest(requesterId, request))
@@ -161,5 +165,47 @@ class PaymentRequestServiceTest {
 
         assertThat(response.status()).isEqualTo(PaymentRequestStatus.CANCELLED);
         verify(outboxService).enqueue(any());
+    }
+
+    @Test
+    @DisplayName("createPaymentRequest expires stale overdue PENDING pair before creating a new request")
+    void testCreateExpiresStalePendingPair() {
+        CreatePaymentRequest request = new CreatePaymentRequest(payerId, new BigDecimal("75.00"), "New request");
+        PaymentRequest stale = new PaymentRequest(
+                UUID.randomUUID(), requesterId, payerId, new BigDecimal("50.00"), "Old", Instant.now().minusSeconds(10)
+        );
+
+        when(walletRepository.findByUserIdForUpdate(requesterId)).thenReturn(Optional.of(requesterWallet));
+        when(walletRepository.findByUserId(payerId)).thenReturn(Optional.of(payerWallet));
+        when(paymentRequestRepository.countByRequesterIdAndCreatedAtAfter(any(), any())).thenReturn(0L);
+        when(paymentRequestRepository.findByRequesterIdAndPayerIdAndStatus(requesterId, payerId, PaymentRequestStatus.PENDING))
+                .thenReturn(Optional.of(stale));
+        when(paymentRequestRepository.saveAndFlush(any(PaymentRequest.class))).thenAnswer(i -> i.getArgument(0));
+
+        PaymentRequestResponse response = paymentRequestService.createPaymentRequest(requesterId, request);
+
+        assertThat(stale.getStatus()).isEqualTo(PaymentRequestStatus.EXPIRED);
+        assertThat(response.status()).isEqualTo(PaymentRequestStatus.PENDING);
+        assertThat(response.amount()).isEqualByComparingTo("75.00");
+    }
+
+    @Test
+    @DisplayName("createPaymentRequest maps unique-index DataIntegrityViolationException to 409 INVALID_STATE_TRANSITION")
+    void testCreateDuplicateRaceMapsTo409() {
+        CreatePaymentRequest request = new CreatePaymentRequest(payerId, new BigDecimal("50.00"), "Race");
+
+        when(walletRepository.findByUserIdForUpdate(requesterId)).thenReturn(Optional.of(requesterWallet));
+        when(walletRepository.findByUserId(payerId)).thenReturn(Optional.of(payerWallet));
+        when(paymentRequestRepository.countByRequesterIdAndCreatedAtAfter(any(), any())).thenReturn(0L);
+        when(paymentRequestRepository.findByRequesterIdAndPayerIdAndStatus(requesterId, payerId, PaymentRequestStatus.PENDING))
+                .thenReturn(Optional.empty());
+        when(paymentRequestRepository.existsByRequesterIdAndPayerIdAndStatus(requesterId, payerId, PaymentRequestStatus.PENDING))
+                .thenReturn(false);
+        when(paymentRequestRepository.saveAndFlush(any(PaymentRequest.class)))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("idx_payment_requests_pending_pair"));
+
+        assertThatThrownBy(() -> paymentRequestService.createPaymentRequest(requesterId, request))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_STATE_TRANSITION);
     }
 }

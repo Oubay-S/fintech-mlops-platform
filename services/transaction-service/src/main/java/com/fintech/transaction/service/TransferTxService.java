@@ -7,6 +7,7 @@ import com.fintech.platform.outbox.EventEnvelope;
 import com.fintech.platform.outbox.OutboxService;
 import com.fintech.transaction.domain.AccountKind;
 import com.fintech.transaction.domain.AccountStatus;
+import com.fintech.transaction.domain.IdempotencyKeyId;
 import com.fintech.transaction.domain.LedgerEntry;
 import com.fintech.transaction.domain.LedgerEntryType;
 import com.fintech.transaction.domain.PaymentRequestStatus;
@@ -22,12 +23,16 @@ import com.fintech.transaction.dto.TransferCompletedEvent;
 import com.fintech.transaction.dto.TransferRejectedEvent;
 import com.fintech.transaction.dto.TransferResponse;
 import com.fintech.transaction.dto.TransferSentToReviewEvent;
+import com.fintech.transaction.metrics.TransactionMetrics;
+import com.fintech.transaction.repository.IdempotencyRecordRepository;
 import com.fintech.transaction.repository.LedgerEntryRepository;
 import com.fintech.transaction.repository.PaymentRequestRepository;
 import com.fintech.transaction.repository.TransferRepository;
 import com.fintech.transaction.repository.WalletRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,6 +57,8 @@ public class TransferTxService {
     private final PaymentRequestRepository paymentRequestRepository;
     private final WalletService walletService;
     private final OutboxService outboxService;
+    private final IdempotencyRecordRepository idempotencyRecordRepository;
+    private final TransactionMetrics metrics;
 
     public TransferTxService(TransferRepository transferRepository,
                              WalletRepository walletRepository,
@@ -65,6 +72,28 @@ public class TransferTxService {
         this.paymentRequestRepository = paymentRequestRepository;
         this.walletService = walletService;
         this.outboxService = outboxService;
+        this.idempotencyRecordRepository = null;
+        this.metrics = null;
+    }
+
+    @Autowired
+    public TransferTxService(TransferRepository transferRepository,
+                             WalletRepository walletRepository,
+                             LedgerEntryRepository ledgerEntryRepository,
+                             PaymentRequestRepository paymentRequestRepository,
+                             WalletService walletService,
+                             OutboxService outboxService,
+                             ObjectProvider<IdempotencyRecordRepository> idempotencyRecordRepositoryProvider,
+                             ObjectProvider<TransactionMetrics> metricsProvider) {
+        this.transferRepository = transferRepository;
+        this.walletRepository = walletRepository;
+        this.ledgerEntryRepository = ledgerEntryRepository;
+        this.paymentRequestRepository = paymentRequestRepository;
+        this.walletService = walletService;
+        this.outboxService = outboxService;
+        this.idempotencyRecordRepository = idempotencyRecordRepositoryProvider != null
+                ? idempotencyRecordRepositoryProvider.getIfAvailable() : null;
+        this.metrics = metricsProvider != null ? metricsProvider.getIfAvailable() : null;
     }
 
     public record Tx1Result(UUID transferId, UUID senderWalletId, UUID receiverWalletId,
@@ -73,15 +102,25 @@ public class TransferTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Tx1Result executeTx1(UUID senderId, CreateTransferRequest request, UUID paymentRequestId) {
-        Wallet senderWallet = walletRepository.findByUserId(senderId)
+        return executeTx1(senderId, request, paymentRequestId, null);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Tx1Result executeTx1(UUID senderId,
+                                CreateTransferRequest request,
+                                UUID paymentRequestId,
+                                IdempotencyKeyId idempotencyKeyId) {
+        // Resolve wallet IDs as scalars only so unlocked Wallet entities are never cached in Hibernate L1
+        // before SELECT ... FOR UPDATE runs inside lockWalletsInAscendingOrder.
+        UUID senderWalletId = walletRepository.findIdByUserId(senderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROVISIONING, "Sender wallet is being provisioned"));
-        Wallet receiverWallet = walletRepository.findByUserId(request.receiverId())
+        UUID receiverWalletId = walletRepository.findIdByUserId(request.receiverId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.RECEIVER_NOT_FOUND, "Receiver wallet not found"));
 
         // Lock both wallets in ascending UUID order before mutating or performing final state checks
-        WalletService.LockedWallets locked = walletService.lockWalletsInAscendingOrder(senderWallet.getId(), receiverWallet.getId());
-        Wallet lockedSender = locked.walletA().getId().equals(senderWallet.getId()) ? locked.walletA() : locked.walletB();
-        Wallet lockedReceiver = locked.walletA().getId().equals(receiverWallet.getId()) ? locked.walletA() : locked.walletB();
+        WalletService.LockedWallets locked = walletService.lockWalletsInAscendingOrder(senderWalletId, receiverWalletId);
+        Wallet lockedSender = locked.walletA().getId().equals(senderWalletId) ? locked.walletA() : locked.walletB();
+        Wallet lockedReceiver = locked.walletA().getId().equals(receiverWalletId) ? locked.walletA() : locked.walletB();
 
         if (lockedSender.getOwnerStatus() != AccountStatus.ACTIVE) {
             throw new BusinessException(ErrorCode.ACCOUNT_RESTRICTED, "Sender account is restricted or suspended");
@@ -122,6 +161,15 @@ public class TransferTxService {
         transfer.setPaymentRequestId(paymentRequestId);
         transfer = transferRepository.save(transfer);
 
+        // Link idempotency record to the committed transfer inside Tx1 for safe crash recovery
+        if (idempotencyKeyId != null && idempotencyRecordRepository != null) {
+            final UUID committedTransferId = transfer.getId();
+            idempotencyRecordRepository.findById(idempotencyKeyId).ifPresent(record -> {
+                record.setTransferId(committedTransferId);
+                idempotencyRecordRepository.save(record);
+            });
+        }
+
         // Record HOLD ledger entry
         LedgerEntry holdEntry = new LedgerEntry(
                 UUID.randomUUID(),
@@ -134,6 +182,7 @@ public class TransferTxService {
         );
         ledgerEntryRepository.save(holdEntry);
 
+        recordTransferStatus(TransferStatus.PROCESSING, null);
         log.info("Tx1 completed for transfer {}: held {} on wallet {}", transfer.getId(), request.amount(), lockedSender.getId());
         return new Tx1Result(transfer.getId(), lockedSender.getId(), lockedReceiver.getId(), senderOldBalance, receiverOldBalance);
     }
@@ -177,27 +226,32 @@ public class TransferTxService {
     }
 
     private TransferResponse applyDecisionInternal(Transfer transfer, DecisionResponse decision) {
-        Wallet senderWallet = walletRepository.findByUserId(transfer.getSenderId()).orElseThrow();
-        Wallet receiverWallet = walletRepository.findByUserId(transfer.getReceiverId()).orElseThrow();
+        // Resolve wallet IDs as scalars only so unlocked Wallet entities are never cached in Hibernate L1
+        // before SELECT ... FOR UPDATE runs inside lockWalletsInAscendingOrder.
+        UUID senderWalletId = walletRepository.findIdByUserId(transfer.getSenderId()).orElseThrow();
+        UUID receiverWalletId = walletRepository.findIdByUserId(transfer.getReceiverId()).orElseThrow();
 
         // Lock wallets in ascending UUID order
-        WalletService.LockedWallets locked = walletService.lockWalletsInAscendingOrder(senderWallet.getId(), receiverWallet.getId());
-        Wallet lockedSender = locked.walletA().getId().equals(senderWallet.getId()) ? locked.walletA() : locked.walletB();
-        Wallet lockedReceiver = locked.walletA().getId().equals(receiverWallet.getId()) ? locked.walletA() : locked.walletB();
+        WalletService.LockedWallets locked = walletService.lockWalletsInAscendingOrder(senderWalletId, receiverWalletId);
+        Wallet lockedSender = locked.walletA().getId().equals(senderWalletId) ? locked.walletA() : locked.walletB();
+        Wallet lockedReceiver = locked.walletA().getId().equals(receiverWalletId) ? locked.walletA() : locked.walletB();
 
         String decisionType = decision != null && decision.decision() != null ? decision.decision().toUpperCase() : "PENDING_REVIEW";
         UUID decisionId = decision != null ? decision.decisionId() : UUID.randomUUID();
 
         switch (decisionType) {
             case "APPROVED" -> {
+                // Step 1: release hold first so RELEASE entry records the accurate pre-debit balance_after
                 lockedSender.setHeldAmount(lockedSender.getHeldAmount().subtract(transfer.getAmount()));
-                lockedSender.setBalance(lockedSender.getBalance().subtract(transfer.getAmount()));
-                walletRepository.save(lockedSender);
-
                 ledgerEntryRepository.save(new LedgerEntry(
                         UUID.randomUUID(), lockedSender, transfer.getId(),
                         LedgerEntryType.RELEASE, transfer.getAmount(), lockedSender.getBalance(), lockedSender.getHeldAmount()
                 ));
+
+                // Step 2: debit sender balance and persist both updates
+                lockedSender.setBalance(lockedSender.getBalance().subtract(transfer.getAmount()));
+                walletRepository.save(lockedSender);
+
                 ledgerEntryRepository.save(new LedgerEntry(
                         UUID.randomUUID(), lockedSender, transfer.getId(),
                         LedgerEntryType.DEBIT, transfer.getAmount(), lockedSender.getBalance(), lockedSender.getHeldAmount()
@@ -226,6 +280,7 @@ public class TransferTxService {
                         new TransferCompletedEvent(transfer.getId(), transfer.getSenderId(), transfer.getReceiverId(),
                                 transfer.getAmount(), transfer.getType().name(), Instant.now())
                 ));
+                recordTransferStatus(TransferStatus.COMPLETED, null);
                 log.info("Transfer {} COMPLETED successfully", transfer.getId());
             }
             case "REJECTED" -> {
@@ -243,6 +298,7 @@ public class TransferTxService {
                 transferRepository.save(transfer);
                 syncLinkedPaymentRequest(transfer.getPaymentRequestId(), PaymentRequestStatus.REJECTED);
 
+                String rejectionReason = transfer.getRejectionReason() != null ? transfer.getRejectionReason().name() : "RISK_POLICY";
                 outboxService.enqueue(new EventEnvelope<>(
                         UUID.randomUUID(),
                         "transaction.transfer.rejected",
@@ -252,9 +308,10 @@ public class TransferTxService {
                         new EventEnvelope.Resource("TRANSFER", transfer.getId()),
                         new TransferRejectedEvent(transfer.getId(), transfer.getSenderId(), transfer.getReceiverId(),
                                 transfer.getAmount(), transfer.getType().name(),
-                                transfer.getRejectionReason() != null ? transfer.getRejectionReason().name() : "RISK_POLICY",
+                                rejectionReason,
                                 Instant.now())
                 ));
+                recordTransferStatus(TransferStatus.REJECTED, rejectionReason);
                 log.info("Transfer {} REJECTED with reason {}", transfer.getId(), transfer.getRejectionReason());
             }
             default -> {
@@ -278,6 +335,10 @@ public class TransferTxService {
                         new TransferSentToReviewEvent(transfer.getId(), transfer.getSenderId(), transfer.getReceiverId(),
                                 transfer.getAmount(), transfer.getType().name(), decisionId, transfer.isDegraded(), Instant.now())
                 ));
+                String reviewReason = unknownDecision
+                        ? "UNKNOWN_DECISION"
+                        : (transfer.isDegraded() ? "SERVICE_DEGRADED" : (decision != null ? decision.reasonCode() : null));
+                recordTransferStatus(TransferStatus.PENDING_REVIEW, reviewReason);
                 log.info("Transfer {} moved to PENDING_REVIEW (degraded={})", transfer.getId(), transfer.isDegraded());
             }
         }
@@ -290,10 +351,20 @@ public class TransferTxService {
             return;
         }
         paymentRequestRepository.findByIdForUpdate(paymentRequestId).ifPresent(pr -> {
+            PaymentRequestStatus previous = pr.getStatus();
             pr.setStatus(targetStatus);
             paymentRequestRepository.save(pr);
+            if (previous != targetStatus && metrics != null) {
+                metrics.recordPaymentRequestTransition(targetStatus);
+            }
             log.info("Synced linked payment request {} status to {}", paymentRequestId, targetStatus);
         });
+    }
+
+    private void recordTransferStatus(TransferStatus status, String reason) {
+        if (metrics != null) {
+            metrics.recordTransferTransition(status, reason);
+        }
     }
 
     private RejectionReason mapReason(String reasonCode) {

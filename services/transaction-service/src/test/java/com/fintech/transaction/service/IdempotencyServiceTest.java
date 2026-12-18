@@ -117,4 +117,98 @@ class IdempotencyServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.REQUEST_IN_PROGRESS);
     }
+
+    @Test
+    @DisplayName("startOrReplay replays finalized transfer when transferId is linked after crash")
+    void testCrashRecoveryReplayWhenTransferFinalized() {
+        String payload = "{\"amount\": 100}";
+        String hash = idempotencyService.computeHash(payload);
+        UUID transferId = UUID.randomUUID();
+
+        IdempotencyRecord record = new IdempotencyRecord(key, userId, endpoint, hash);
+        record.setTransferId(transferId);
+        when(idempotencyRecordRepository.findById(any(IdempotencyKeyId.class))).thenReturn(Optional.of(record));
+
+        Optional<IdempotencyService.IdempotentReplayResult> result = idempotencyService.startOrReplay(
+                key,
+                userId,
+                endpoint,
+                payload,
+                201,
+                id -> Optional.of(new IdempotencyService.RecoveredTransfer<>(true, java.util.Map.of("id", id.toString(), "status", "COMPLETED")))
+        );
+
+        assertThat(result).isPresent();
+        assertThat(result.get().status()).isEqualTo(201);
+        assertThat(result.get().bodyJson()).contains(transferId.toString()).contains("COMPLETED");
+        assertThat(record.isCompleted()).isTrue();
+    }
+
+    @Test
+    @DisplayName("startOrReplay returns 409 when transferId is linked and transfer is still PROCESSING")
+    void testCrashRecoveryStillProcessingReturns409() {
+        String payload = "{\"amount\": 100}";
+        String hash = idempotencyService.computeHash(payload);
+        UUID transferId = UUID.randomUUID();
+
+        IdempotencyRecord record = new IdempotencyRecord(key, userId, endpoint, hash);
+        record.setTransferId(transferId);
+        when(idempotencyRecordRepository.findById(any(IdempotencyKeyId.class))).thenReturn(Optional.of(record));
+
+        assertThatThrownBy(() -> idempotencyService.startOrReplay(
+                key,
+                userId,
+                endpoint,
+                payload,
+                201,
+                id -> Optional.of(new IdempotencyService.RecoveredTransfer<>(false, java.util.Map.of("status", "PROCESSING")))
+        ))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.REQUEST_IN_PROGRESS);
+    }
+
+    @Test
+    @DisplayName("startOrReplay reclaims stale uncommitted /transfers key when transferId is null")
+    void testStaleUncommittedTransferKeyReclaimed() {
+        String payload = "{\"amount\": 100}";
+        String hash = idempotencyService.computeHash(payload);
+
+        IdempotencyRecord record = new IdempotencyRecord(key, userId, "/transfers", hash);
+        record.setCreatedAt(java.time.Instant.now().minusSeconds(600));
+        when(idempotencyRecordRepository.findById(any(IdempotencyKeyId.class))).thenReturn(Optional.of(record));
+
+        Optional<IdempotencyService.IdempotentReplayResult> result =
+                idempotencyService.startOrReplay(key, userId, "/transfers", payload);
+
+        assertThat(result).isEmpty();
+        verify(idempotencyRecordRepository).delete(record);
+        verify(idempotencyRecordRepository).saveAndFlush(any(IdempotencyRecord.class));
+    }
+
+    @Test
+    @DisplayName("startOrReplay does NOT reclaim stale incomplete key on non-transfer endpoint")
+    void testStaleKeyOnAdminEndpointStays409() {
+        String payload = "{\"amount\": 100}";
+        String hash = idempotencyService.computeHash(payload);
+
+        IdempotencyRecord record = new IdempotencyRecord(key, userId, "/admin/wallets/1/topup", hash);
+        record.setCreatedAt(java.time.Instant.now().minusSeconds(600));
+        when(idempotencyRecordRepository.findById(any(IdempotencyKeyId.class))).thenReturn(Optional.of(record));
+
+        assertThatThrownBy(() -> idempotencyService.startOrReplay(key, userId, "/admin/wallets/1/topup", payload))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.REQUEST_IN_PROGRESS);
+    }
+
+    @Test
+    @DisplayName("abort preserves incomplete key if transferId is already linked")
+    void testAbortPreservesKeyWithTransferId() {
+        IdempotencyRecord record = new IdempotencyRecord(key, userId, "/transfers", "hash");
+        record.setTransferId(UUID.randomUUID());
+        when(idempotencyRecordRepository.findById(any(IdempotencyKeyId.class))).thenReturn(Optional.of(record));
+
+        idempotencyService.abort(key, userId, "/transfers");
+
+        verify(idempotencyRecordRepository, org.mockito.Mockito.never()).delete(record);
+    }
 }
