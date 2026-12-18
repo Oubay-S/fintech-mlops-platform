@@ -11,11 +11,17 @@ import com.fintech.transaction.dto.LedgerEntryResponse;
 import com.fintech.transaction.dto.LedgerVerificationResponse;
 import com.fintech.transaction.dto.UserRegisteredEvent;
 import com.fintech.transaction.dto.WalletResponse;
+import com.fintech.transaction.metrics.TransactionMetrics;
 import com.fintech.transaction.repository.LedgerEntryRepository;
 import com.fintech.transaction.repository.WalletRepository;
+import jakarta.persistence.LockTimeoutException;
+import jakarta.persistence.PessimisticLockException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -24,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,6 +45,7 @@ public class WalletService {
     private final WalletRepository walletRepository;
     private final LedgerEntryRepository ledgerEntryRepository;
     private final WalletProvisioningHelper provisioningHelper;
+    private final TransactionMetrics metrics;
 
     @Value("${app.wallet.initial-balance.customer:1000000.00}")
     private BigDecimal customerInitialBalance;
@@ -51,6 +59,18 @@ public class WalletService {
         this.walletRepository = walletRepository;
         this.ledgerEntryRepository = ledgerEntryRepository;
         this.provisioningHelper = provisioningHelper;
+        this.metrics = null;
+    }
+
+    @Autowired
+    public WalletService(WalletRepository walletRepository,
+                         LedgerEntryRepository ledgerEntryRepository,
+                         WalletProvisioningHelper provisioningHelper,
+                         ObjectProvider<TransactionMetrics> metricsProvider) {
+        this.walletRepository = walletRepository;
+        this.ledgerEntryRepository = ledgerEntryRepository;
+        this.provisioningHelper = provisioningHelper;
+        this.metrics = metricsProvider != null ? metricsProvider.getIfAvailable() : null;
     }
 
     @Transactional(readOnly = true)
@@ -262,21 +282,37 @@ public class WalletService {
         Objects.requireNonNull(walletId2, "walletId2 must not be null");
 
         if (walletId1.equals(walletId2)) {
-            Wallet single = walletRepository.findByIdForUpdate(walletId1)
-                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Wallet not found: " + walletId1));
+            Wallet single = lockWalletById(walletId1);
             return new LockedWallets(single, single);
         }
 
         UUID firstId = walletId1.compareTo(walletId2) < 0 ? walletId1 : walletId2;
         UUID secondId = walletId1.compareTo(walletId2) < 0 ? walletId2 : walletId1;
 
-        Wallet first = walletRepository.findByIdForUpdate(firstId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Wallet not found: " + firstId));
-        Wallet second = walletRepository.findByIdForUpdate(secondId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Wallet not found: " + secondId));
+        Wallet first = lockWalletById(firstId);
+        Wallet second = lockWalletById(secondId);
 
         Wallet w1 = walletId1.equals(firstId) ? first : second;
         Wallet w2 = walletId2.equals(firstId) ? first : second;
         return new LockedWallets(w1, w2);
+    }
+
+    private Wallet lockWalletById(UUID walletId) {
+        long startNanos = System.nanoTime();
+        try {
+            Wallet wallet = walletRepository.findByIdForUpdate(walletId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Wallet not found: " + walletId));
+            recordLockWait(startNanos, "acquired");
+            return wallet;
+        } catch (PessimisticLockException | LockTimeoutException | PessimisticLockingFailureException ex) {
+            recordLockWait(startNanos, "timeout");
+            throw ex;
+        }
+    }
+
+    private void recordLockWait(long startNanos, String outcome) {
+        if (metrics != null) {
+            metrics.recordWalletLockWait(Duration.ofNanos(System.nanoTime() - startNanos), outcome);
+        }
     }
 }

@@ -24,6 +24,8 @@ public interface OutboxRepository extends JpaRepository<OutboxEvent, Long> {
 
     Optional<OutboxEvent> findByEventId(UUID eventId);
 
+    long countByDeliveredAtIsNull();
+
     /**
      * Finds pending outbox events ordered by created_at.
      * Uses PESSIMISTIC_WRITE with lock timeout -2 (SKIP LOCKED) to ensure multi-replica safety
