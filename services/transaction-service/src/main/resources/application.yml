@@ -53,7 +53,10 @@ app:
     url: ${APP_RISK_URL:http://localhost:8084}
   security:
     service-token:
-      enabled: false
+      enabled: ${APP_SECURITY_SERVICE_TOKEN_ENABLED:false}
+      auth-url: ${APP_SERVICE_TOKEN_AUTH_URL:http://localhost:8081/internal/auth/service-token}
+      client-id: ${APP_SERVICE_TOKEN_CLIENT_ID:transaction-service}
+      client-secret: ${APP_SERVICE_TOKEN_CLIENT_SECRET:}
 
 # Observability
 management:

@@ -40,6 +40,15 @@ app:
     trust-proxy-headers: false # Set to true only behind trusted reverse proxies/ingress to prevent X-Forwarded-For spoofing
     service-token:
       enabled: false # auth-service issues tokens, doesn't need to consume internal tokens for itself
+    # M2M client secrets injected from env / K8s Secret (never commit literal secrets).
+    # Blank values are skipped at startup.
+    service-clients:
+      api-gateway: ${APP_SERVICE_CLIENT_API_GATEWAY_SECRET:}
+      customer-service: ${APP_SERVICE_CLIENT_CUSTOMER_SERVICE_SECRET:}
+      transaction-service: ${APP_SERVICE_CLIENT_TRANSACTION_SERVICE_SECRET:}
+      risk-service: ${APP_SERVICE_CLIENT_RISK_SERVICE_SECRET:}
+      notification-service: ${APP_SERVICE_CLIENT_NOTIFICATION_SERVICE_SECRET:}
+      audit-service: ${APP_SERVICE_CLIENT_AUDIT_SERVICE_SECRET:}
   messaging:
     exchange: fintech.events
     queues:

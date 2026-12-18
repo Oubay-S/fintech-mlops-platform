@@ -18,6 +18,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
@@ -351,7 +353,9 @@ public class AuthService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED, "Invalid client credentials"));
 
         String hash = PasswordConfig.sha256Hex(request.clientSecret());
-        if (!client.getSecretHash().equals(hash)) {
+        if (!MessageDigest.isEqual(
+                client.getSecretHash().getBytes(StandardCharsets.UTF_8),
+                hash.getBytes(StandardCharsets.UTF_8))) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "Invalid client credentials");
         }
 
