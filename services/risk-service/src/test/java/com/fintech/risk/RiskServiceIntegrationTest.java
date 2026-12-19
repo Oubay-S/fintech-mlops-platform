@@ -195,6 +195,14 @@ class RiskServiceIntegrationTest {
                         .content(objectMapper.writeValueAsString(new CaseDecisionRequest("APPROVE", "short"))))
                 .andExpect(status().isBadRequest());
 
+        // Whitespace-padded reason with fewer than 10 non-whitespace chars rejected (400)
+        mockMvc.perform(post("/risk/cases/{id}/decision", caseId)
+                        .with(jwt().jwt(j -> j.subject(analystId.toString()))
+                                .authorities(new SimpleGrantedAuthority("ROLE_ANALYST")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new CaseDecisionRequest("APPROVE", "         x"))))
+                .andExpect(status().isBadRequest());
+
         // Four-eyes check: sender cannot decide own case (403)
         mockMvc.perform(post("/risk/cases/{id}/decision", caseId)
                         .with(jwt().jwt(j -> j.subject(senderId.toString()))
@@ -255,5 +263,33 @@ class RiskServiceIntegrationTest {
                 .contains("fintech_review_cases_open")
                 .contains("fintech_review_case_oldest_age_seconds")
                 .contains("fintech_outbox_pending");
+    }
+
+    @Test
+    @DisplayName("POST /internal/decisions rejects zero amount and negative post-transaction balances with 400")
+    void testDecisionRequestBoundaryValidation() throws Exception {
+        DecisionRequest zeroAmount = new DecisionRequest(
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                BigDecimal.ZERO, "TRANSFER",
+                new BigDecimal("100.00"), new BigDecimal("100.00"),
+                BigDecimal.ZERO, BigDecimal.ZERO
+        );
+        mockMvc.perform(post("/internal/decisions")
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_SERVICE")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(zeroAmount)))
+                .andExpect(status().isBadRequest());
+
+        DecisionRequest negativeNewBalance = new DecisionRequest(
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                new BigDecimal("150.00"), "TRANSFER",
+                new BigDecimal("100.00"), new BigDecimal("-50.00"),
+                BigDecimal.ZERO, new BigDecimal("150.00")
+        );
+        mockMvc.perform(post("/internal/decisions")
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_SERVICE")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(negativeNewBalance)))
+                .andExpect(status().isBadRequest());
     }
 }

@@ -34,7 +34,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -60,6 +62,8 @@ public class ReviewCaseService {
     private final MlServingClient mlServingClient;
     private final ObjectMapper objectMapper;
     private final RiskMetrics riskMetrics;
+    private final TransactionTemplate txTemplate;
+    private final TransactionTemplate readOnlyTxTemplate;
 
     @Autowired
     public ReviewCaseService(ReviewCaseRepository reviewCaseRepository,
@@ -70,7 +74,8 @@ public class ReviewCaseService {
                              EvidenceEnrichmentClient enrichmentClient,
                              MlServingClient mlServingClient,
                              ObjectMapper objectMapper,
-                             ObjectProvider<RiskMetrics> riskMetricsProvider) {
+                             ObjectProvider<RiskMetrics> riskMetricsProvider,
+                             ObjectProvider<PlatformTransactionManager> transactionManagerProvider) {
         this.reviewCaseRepository = reviewCaseRepository;
         this.decisionRepository = decisionRepository;
         this.accessLogRepository = accessLogRepository;
@@ -80,6 +85,16 @@ public class ReviewCaseService {
         this.mlServingClient = mlServingClient;
         this.objectMapper = objectMapper;
         this.riskMetrics = riskMetricsProvider != null ? riskMetricsProvider.getIfAvailable() : null;
+        PlatformTransactionManager txManager = transactionManagerProvider != null
+                ? transactionManagerProvider.getIfAvailable() : null;
+        if (txManager != null) {
+            this.txTemplate = new TransactionTemplate(txManager);
+            this.readOnlyTxTemplate = new TransactionTemplate(txManager);
+            this.readOnlyTxTemplate.setReadOnly(true);
+        } else {
+            this.txTemplate = null;
+            this.readOnlyTxTemplate = null;
+        }
     }
 
     @Transactional(readOnly = true)
@@ -118,20 +133,46 @@ public class ReviewCaseService {
                 .map(rc -> ReviewCaseResponse.from(rc, parseJson(rc.getSnapshotJson())));
     }
 
+    private record EnrichmentTarget(String snapshotJson, UUID senderId, UUID receiverId, boolean partial) {
+    }
+
     /**
      * Reads full case evidence for an analyst/admin.
-     * Re-enriches partial snapshots on first view, writes an immutable {@link CaseAccessLog} row,
-     * and emits a {@code risk.case.viewed} audit event in the same transaction.
+     * Re-enriches partial snapshots OUTSIDE any database transaction so slow downstream calls
+     * never hold DB connections, then persists any refreshed snapshot together with the
+     * immutable {@link CaseAccessLog} row and {@code risk.case.viewed} audit event atomically.
      */
-    @Transactional
     public ReviewCaseResponse viewCase(UUID caseId, UUID analystId) {
+        EnrichmentTarget target = readOnlyTxTemplate != null
+                ? readOnlyTxTemplate.execute(status -> loadEnrichmentTarget(caseId))
+                : loadEnrichmentTarget(caseId);
+
+        EvidenceEnrichmentClient.SnapshotResult enriched = null;
+        if (target != null && target.partial()) {
+            enriched = enrichmentClient.reEnrichSnapshot(
+                    target.snapshotJson(), target.senderId(), target.receiverId()
+            );
+        }
+
+        final EvidenceEnrichmentClient.SnapshotResult finalEnriched = enriched;
+        return txTemplate != null
+                ? txTemplate.execute(status -> finalizeViewCase(caseId, analystId, finalEnriched))
+                : finalizeViewCase(caseId, analystId, finalEnriched);
+    }
+
+    private EnrichmentTarget loadEnrichmentTarget(UUID caseId) {
+        ReviewCase rc = reviewCaseRepository.findById(caseId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Review case not found: " + caseId));
+        return new EnrichmentTarget(rc.getSnapshotJson(), rc.getSenderId(), rc.getReceiverId(), rc.isSnapshotPartial());
+    }
+
+    private ReviewCaseResponse finalizeViewCase(UUID caseId,
+                                                UUID analystId,
+                                                EvidenceEnrichmentClient.SnapshotResult enriched) {
         ReviewCase rc = reviewCaseRepository.findById(caseId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Review case not found: " + caseId));
 
-        if (rc.isSnapshotPartial()) {
-            EvidenceEnrichmentClient.SnapshotResult enriched = enrichmentClient.reEnrichSnapshot(
-                    rc.getSnapshotJson(), rc.getSenderId(), rc.getReceiverId()
-            );
+        if (enriched != null && rc.isSnapshotPartial()) {
             rc.setSnapshotJson(enriched.snapshotJson());
             rc.setSnapshotPartial(enriched.partial());
             rc = reviewCaseRepository.save(rc);

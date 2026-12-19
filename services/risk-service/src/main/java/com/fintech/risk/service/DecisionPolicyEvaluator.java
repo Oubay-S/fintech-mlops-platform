@@ -68,7 +68,7 @@ public final class DecisionPolicyEvaluator {
         // Rule R1b: unsupported transaction type (defensive; never calls ML)
         String normalizedType = request.type() != null ? request.type().trim().toUpperCase() : "";
         if (!SCORED_TYPES.contains(normalizedType)) {
-            if (isNearDrain(ratio, reviewBalanceRatio)) {
+            if (isNearDrainExact(request.amount(), request.senderOldBalance(), reviewBalanceRatio)) {
                 return new PolicyResult(
                         RiskDecisionType.PENDING_REVIEW,
                         DecisionReasonCode.BALANCE_RATIO_HIGH,
@@ -107,8 +107,12 @@ public final class DecisionPolicyEvaluator {
 
     /**
      * Evaluates post-ML rules (R3–R6) on a validated {@link MlPredictResponse}.
+     * Uses exact cross-multiplication ({@code amount >= threshold * senderOldBalance}) for R5
+     * so rounded 6-decimal display ratios never falsely cross the threshold.
      */
     public static PolicyResult evaluatePostMl(MlPredictResponse mlResponse,
+                                              BigDecimal amount,
+                                              BigDecimal senderOldBalance,
                                               BigDecimal balanceRatio,
                                               BigDecimal reviewBalanceRatio) {
         if (mlResponse == null || mlResponse.uncertainty() == null || mlResponse.uncertainty().predictionSet() == null) {
@@ -145,8 +149,11 @@ public final class DecisionPolicyEvaluator {
         }
 
         // Prediction set is strictly {"legit"}
-        // Rule R5: near-drain rule (rule-driven, NOT model-driven)
-        if (isNearDrain(balanceRatio, reviewBalanceRatio)) {
+        // Rule R5: near-drain rule (exact comparison to avoid rounding boundary errors)
+        boolean nearDrain = (amount != null && senderOldBalance != null)
+                ? isNearDrainExact(amount, senderOldBalance, reviewBalanceRatio)
+                : isNearDrain(balanceRatio, reviewBalanceRatio);
+        if (nearDrain) {
             return new PolicyResult(
                     RiskDecisionType.PENDING_REVIEW,
                     DecisionReasonCode.BALANCE_RATIO_HIGH,
@@ -168,6 +175,15 @@ public final class DecisionPolicyEvaluator {
         );
     }
 
+    /**
+     * Backward-compatible overload comparing directly against a precomputed balance ratio.
+     */
+    public static PolicyResult evaluatePostMl(MlPredictResponse mlResponse,
+                                              BigDecimal balanceRatio,
+                                              BigDecimal reviewBalanceRatio) {
+        return evaluatePostMl(mlResponse, null, null, balanceRatio, reviewBalanceRatio);
+    }
+
     public static BigDecimal computeBalanceRatio(BigDecimal amount, BigDecimal senderOldBalance) {
         if (amount == null || senderOldBalance == null || senderOldBalance.compareTo(BigDecimal.ZERO) <= 0) {
             return null;
@@ -186,6 +202,16 @@ public final class DecisionPolicyEvaluator {
                 .setScale(0, RoundingMode.HALF_UP)
                 .intValue();
         return Math.max(0, Math.min(1000, scaled));
+    }
+
+    private static boolean isNearDrainExact(BigDecimal amount, BigDecimal senderOldBalance, BigDecimal reviewBalanceRatio) {
+        if (reviewBalanceRatio == null || reviewBalanceRatio.compareTo(BigDecimal.ZERO) <= 0) {
+            return false;
+        }
+        if (amount == null || senderOldBalance == null || senderOldBalance.compareTo(BigDecimal.ZERO) <= 0) {
+            return false;
+        }
+        return amount.compareTo(reviewBalanceRatio.multiply(senderOldBalance)) >= 0;
     }
 
     private static boolean isNearDrain(BigDecimal balanceRatio, BigDecimal reviewBalanceRatio) {

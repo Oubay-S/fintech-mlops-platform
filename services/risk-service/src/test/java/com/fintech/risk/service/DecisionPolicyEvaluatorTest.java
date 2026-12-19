@@ -157,4 +157,27 @@ class DecisionPolicyEvaluatorTest {
         assertThat(DecisionPolicyEvaluator.computePriority(new BigDecimal("0.85"), false)).isEqualTo(850);
         assertThat(DecisionPolicyEvaluator.computePriority(new BigDecimal("1.50"), false)).isEqualTo(1000);
     }
+
+    @Test
+    @DisplayName("R5 uses exact amount >= threshold * senderOldBalance so 0.7999995 is NOT rounded up to 0.8")
+    void testRuleR5ExactComparisonAvoidsRoundingUp() {
+        BigDecimal amount = new BigDecimal("799999.50");
+        BigDecimal senderOld = new BigDecimal("1000000.00");
+        BigDecimal roundedRatio = DecisionPolicyEvaluator.computeBalanceRatio(amount, senderOld);
+        assertThat(roundedRatio).isEqualByComparingTo("0.800000");
+
+        MlPredictResponse legitResp = new MlPredictResponse(
+                "1.0", UUID.randomUUID(), "ALLOW", 0.001,
+                new MlPredictResponse.UncertaintyEstimate("mondrian_conformal", 0.99, List.of("legit"), 0.001),
+                new MlPredictResponse.ModelRef("fraud-detector", "1", "Production", "production"),
+                List.of(), 3.0
+        );
+
+        DecisionPolicyEvaluator.PolicyResult result = DecisionPolicyEvaluator.evaluatePostMl(
+                legitResp, amount, senderOld, roundedRatio, DEFAULT_RATIO
+        );
+        assertThat(result.matchedRule()).isEqualTo("R6");
+        assertThat(result.decision()).isEqualTo(RiskDecisionType.APPROVED);
+        assertThat(result.reasonCode()).isNull();
+    }
 }

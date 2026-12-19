@@ -3,6 +3,7 @@ package com.fintech.risk.dto;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 
 import java.math.BigDecimal;
@@ -18,12 +19,12 @@ public record DecisionRequest(
         @NotNull UUID transferId,
         @NotNull UUID senderId,
         @NotNull UUID receiverId,
-        @NotNull @PositiveOrZero BigDecimal amount,
+        @NotNull @Positive BigDecimal amount,
         @NotBlank String type,
         @NotNull @PositiveOrZero BigDecimal senderOldBalance,
-        @NotNull BigDecimal senderNewBalance,
+        @NotNull @PositiveOrZero BigDecimal senderNewBalance,
         @NotNull @PositiveOrZero BigDecimal receiverOldBalance,
-        @NotNull BigDecimal receiverNewBalance,
+        @NotNull @PositiveOrZero BigDecimal receiverNewBalance,
         String senderStatus,
         String receiverStatus
 ) {

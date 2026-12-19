@@ -81,7 +81,13 @@ public class DecisionService {
         if (policyResult == null) {
             try {
                 mlResponse = mlServingClient.predict(request);
-                policyResult = DecisionPolicyEvaluator.evaluatePostMl(mlResponse, balanceRatio, reviewBalanceRatio);
+                policyResult = DecisionPolicyEvaluator.evaluatePostMl(
+                        mlResponse,
+                        request.amount(),
+                        request.senderOldBalance(),
+                        balanceRatio,
+                        reviewBalanceRatio
+                );
             } catch (Exception ex) {
                 policyResult = DecisionPolicyEvaluator.degradedFallback(balanceRatio);
             }

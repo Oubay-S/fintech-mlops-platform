@@ -73,7 +73,6 @@ app:
     review:
       expiry-hours: ${RISK_REVIEW_EXPIRY_HOURS:24}
       claim-expiry-minutes: ${RISK_REVIEW_CLAIM_EXPIRY_MINUTES:15}
-      max-open: ${RISK_REVIEW_MAX_OPEN:500}
       expiry-check-ms: ${RISK_REVIEW_EXPIRY_CHECK_MS:60000}
       claim-expiry-check-ms: ${RISK_REVIEW_CLAIM_EXPIRY_CHECK_MS:60000}
       outcome-poller-ms: ${RISK_REVIEW_OUTCOME_POLLER_MS:1000}

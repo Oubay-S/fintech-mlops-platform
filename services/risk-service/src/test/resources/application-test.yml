@@ -50,7 +50,6 @@ app:
     review:
       expiry-hours: 24
       claim-expiry-minutes: 15
-      max-open: 500
       expiry-check-ms: 600000
       claim-expiry-check-ms: 600000
       outcome-poller-ms: 600000
