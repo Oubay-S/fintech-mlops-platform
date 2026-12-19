@@ -34,9 +34,19 @@ public class RiskClient {
                       @Value("${app.risk.url:http://localhost:8084}") String riskUrl,
                       ObjectProvider<ServiceTokenProvider> serviceTokenProvider,
                       ObjectProvider<TransactionMetrics> metricsProvider) {
+        this(builder, riskUrl, 800, 3000, serviceTokenProvider, metricsProvider);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public RiskClient(RestTemplateBuilder builder,
+                      @Value("${app.risk.url:http://localhost:8084}") String riskUrl,
+                      @Value("${app.risk.connect-timeout-ms:800}") int connectTimeoutMs,
+                      @Value("${app.risk.read-timeout-ms:3000}") int readTimeoutMs,
+                      ObjectProvider<ServiceTokenProvider> serviceTokenProvider,
+                      ObjectProvider<TransactionMetrics> metricsProvider) {
         this.restTemplate = builder
-                .connectTimeout(Duration.ofMillis(800))
-                .readTimeout(Duration.ofMillis(1500))
+                .connectTimeout(Duration.ofMillis(connectTimeoutMs))
+                .readTimeout(Duration.ofMillis(readTimeoutMs))
                 .build();
         this.riskUrl = riskUrl;
         this.serviceTokenProvider = serviceTokenProvider;

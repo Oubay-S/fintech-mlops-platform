@@ -97,7 +97,12 @@ public class TransferTxService {
     }
 
     public record Tx1Result(UUID transferId, UUID senderWalletId, UUID receiverWalletId,
-                            BigDecimal senderOldBalance, BigDecimal receiverOldBalance) {
+                            BigDecimal senderOldBalance, BigDecimal receiverOldBalance,
+                            String senderStatus, String receiverStatus) {
+        public Tx1Result(UUID transferId, UUID senderWalletId, UUID receiverWalletId,
+                         BigDecimal senderOldBalance, BigDecimal receiverOldBalance) {
+            this(transferId, senderWalletId, receiverWalletId, senderOldBalance, receiverOldBalance, null, null);
+        }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -184,7 +189,15 @@ public class TransferTxService {
 
         recordTransferStatus(TransferStatus.PROCESSING, null);
         log.info("Tx1 completed for transfer {}: held {} on wallet {}", transfer.getId(), request.amount(), lockedSender.getId());
-        return new Tx1Result(transfer.getId(), lockedSender.getId(), lockedReceiver.getId(), senderOldBalance, receiverOldBalance);
+        return new Tx1Result(
+                transfer.getId(),
+                lockedSender.getId(),
+                lockedReceiver.getId(),
+                senderOldBalance,
+                receiverOldBalance,
+                lockedSender.getOwnerStatus() != null ? lockedSender.getOwnerStatus().name() : null,
+                lockedReceiver.getOwnerStatus() != null ? lockedReceiver.getOwnerStatus().name() : null
+        );
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

@@ -71,7 +71,7 @@ class ReviewOutcomePollerTest {
         ReviewOutcomeOutbox row = new ReviewOutcomeOutbox(
                 UUID.randomUUID(), transferId, caseId, ReviewResolution.APPROVE, "corr-999"
         );
-        when(repository.findPendingOutcomes(any(Pageable.class))).thenReturn(List.of(row));
+        when(repository.findDuePendingOutcomes(any(java.time.Instant.class), any(Pageable.class))).thenReturn(List.of(row));
 
         ReviewOutcomePoller poller = new ReviewOutcomePoller(
                 repository,
@@ -105,7 +105,7 @@ class ReviewOutcomePollerTest {
         ReviewOutcomeOutbox row = new ReviewOutcomeOutbox(
                 UUID.randomUUID(), transferId, UUID.randomUUID(), ReviewResolution.REJECT, null
         );
-        when(repository.findPendingOutcomes(any(Pageable.class))).thenReturn(List.of(row));
+        when(repository.findDuePendingOutcomes(any(java.time.Instant.class), any(Pageable.class))).thenReturn(List.of(row));
 
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         ReviewOutcomePoller poller = new ReviewOutcomePoller(
@@ -120,6 +120,7 @@ class ReviewOutcomePollerTest {
 
         assertThat(row.getDeliveredAt()).isNull();
         assertThat(row.getAttempts()).isEqualTo(1);
+        assertThat(row.getNextAttemptAt()).isAfter(row.getCreatedAt());
         assertThat(registry.get("fintech_outbox_delivery_failures_total")
                 .tag("target", "http_review_outcome").counter().count()).isEqualTo(1.0);
     }

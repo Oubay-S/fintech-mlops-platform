@@ -117,8 +117,8 @@ class RiskPostgresIntegrationTest {
     void setUp() {
         jdbcTemplate.execute("TRUNCATE TABLE risk.case_access_log, risk.review_outcome_outbox, "
                 + "risk.review_cases, risk.decisions, risk.outbox CASCADE");
-        when(enrichmentClient.buildSnapshot(any(), any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(new EvidenceEnrichmentClient.SnapshotResult("{\"transfer\":{}}", false));
+        when(enrichmentClient.buildBaseSnapshot(any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new EvidenceEnrichmentClient.SnapshotResult("{\"transfer\":{}}", true));
     }
 
     @Test

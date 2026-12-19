@@ -89,8 +89,10 @@ class RiskServiceIntegrationTest {
         decisionRepository.deleteAll();
 
         when(mlServingClient.getCircuitBreakerState()).thenReturn("CLOSED");
-        when(enrichmentClient.buildSnapshot(any(), any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(new EvidenceEnrichmentClient.SnapshotResult("{\"transfer\":{}}", false));
+        when(enrichmentClient.buildBaseSnapshot(any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new EvidenceEnrichmentClient.SnapshotResult("{\"transfer\":{}}", true));
+        when(enrichmentClient.reEnrichSnapshot(any(), any(), any()))
+                .thenReturn(new EvidenceEnrichmentClient.SnapshotResult("{\"transfer\":{},\"senderProfile\":{}}", false));
     }
 
     @Test
@@ -153,24 +155,27 @@ class RiskServiceIntegrationTest {
 
         verify(mlServingClient, times(1)).predict(any());
 
-        // 3. List cases as ANALYST
+        // 3. List cases as ANALYST (must omit snapshot evidence to prevent audit bypass — M1)
         MvcResult queueRes = mockMvc.perform(get("/risk/cases")
                         .with(jwt().jwt(j -> j.subject(analystId.toString()))
                                 .authorities(new SimpleGrantedAuthority("ROLE_ANALYST"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].priority").value(850))
                 .andExpect(jsonPath("$.content[0].status").value("OPEN"))
+                .andExpect(jsonPath("$.content[0].snapshot").doesNotExist())
                 .andReturn();
 
         String caseId = objectMapper.readTree(queueRes.getResponse().getContentAsString())
                 .get("content").get(0).get("id").asText();
 
-        // 4. View case writes immutable access log
+        // 4. View case writes immutable access log and lazily enriches the partial snapshot
         mockMvc.perform(get("/risk/cases/{id}", caseId)
                         .with(jwt().jwt(j -> j.subject(analystId.toString()))
                                 .authorities(new SimpleGrantedAuthority("ROLE_ANALYST"))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.decision.reasonCode").value("BALANCE_RATIO_HIGH"));
+                .andExpect(jsonPath("$.decision.reasonCode").value("BALANCE_RATIO_HIGH"))
+                .andExpect(jsonPath("$.snapshotPartial").value(false))
+                .andExpect(jsonPath("$.snapshot.senderProfile").exists());
 
         assertThat(caseAccessLogRepository.findByCaseIdOrderByAccessedAtDesc(UUID.fromString(caseId))).hasSize(1);
 
@@ -232,12 +237,13 @@ class RiskServiceIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INVALID_STATE_TRANSITION"));
 
-        // History & stats endpoints
+        // History & stats endpoints (history must also omit snapshot evidence — M1)
         mockMvc.perform(get("/risk/cases/history")
                         .with(jwt().jwt(j -> j.subject(analystId.toString()))
                                 .authorities(new SimpleGrantedAuthority("ROLE_ANALYST"))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content[0].id").value(caseId));
+                .andExpect(jsonPath("$.content[0].id").value(caseId))
+                .andExpect(jsonPath("$.content[0].snapshot").doesNotExist());
 
         mockMvc.perform(get("/risk/stats")
                         .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
@@ -262,11 +268,34 @@ class RiskServiceIntegrationTest {
                 .contains("fintech_review_decisions_total")
                 .contains("fintech_review_cases_open")
                 .contains("fintech_review_case_oldest_age_seconds")
-                .contains("fintech_outbox_pending");
+                .contains("fintech_outbox_pending")
+                .contains("fintech_review_outcome_outbox_pending");
     }
 
     @Test
-    @DisplayName("POST /internal/decisions rejects zero amount and negative post-transaction balances with 400")
+    @DisplayName("POST /internal/decisions enforces R1 ACCOUNT_RESTRICTED when transaction sends non-ACTIVE status")
+    void testRuleR1WithRealStatuses() throws Exception {
+        DecisionRequest blockedSender = new DecisionRequest(
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                new BigDecimal("100.00"), "TRANSFER",
+                new BigDecimal("1000.00"), new BigDecimal("900.00"),
+                BigDecimal.ZERO, new BigDecimal("100.00"),
+                "BLOCKED", "ACTIVE"
+        );
+        mockMvc.perform(post("/internal/decisions")
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_SERVICE")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(blockedSender)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.decision").value("REJECTED"))
+                .andExpect(jsonPath("$.reasonCode").value("ACCOUNT_RESTRICTED"))
+                .andExpect(jsonPath("$.degraded").value(false));
+
+        verify(mlServingClient, org.mockito.Mockito.never()).predict(any());
+    }
+
+    @Test
+    @DisplayName("POST /internal/decisions rejects zero, >2 decimal scale amounts, and negative post-transaction balances with 400")
     void testDecisionRequestBoundaryValidation() throws Exception {
         DecisionRequest zeroAmount = new DecisionRequest(
                 UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
@@ -278,6 +307,18 @@ class RiskServiceIntegrationTest {
                         .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_SERVICE")))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(zeroAmount)))
+                .andExpect(status().isBadRequest());
+
+        DecisionRequest subCentAmount = new DecisionRequest(
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                new BigDecimal("0.004"), "TRANSFER",
+                new BigDecimal("100.00"), new BigDecimal("99.996"),
+                BigDecimal.ZERO, new BigDecimal("0.004")
+        );
+        mockMvc.perform(post("/internal/decisions")
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_SERVICE")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(subCentAmount)))
                 .andExpect(status().isBadRequest());
 
         DecisionRequest negativeNewBalance = new DecisionRequest(

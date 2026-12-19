@@ -93,10 +93,11 @@ public class DecisionService {
             }
         }
 
-        // 4. Best-effort evidence enrichment outside any DB transaction if opening a review case
+        // 4. Build lightweight base snapshot with ZERO synchronous HTTP calls so POST /internal/decisions
+        // stays strictly within the §17.4 latency budget. Party profiles/activity are enriched lazily on first view.
         EvidenceEnrichmentClient.SnapshotResult snapshot = null;
         if (policyResult.decision() == RiskDecisionType.PENDING_REVIEW) {
-            snapshot = enrichmentClient.buildSnapshot(
+            snapshot = enrichmentClient.buildBaseSnapshot(
                     request.transferId(),
                     request.senderId(),
                     request.receiverId(),
@@ -138,6 +139,7 @@ public class DecisionService {
             BigDecimal parsed = new BigDecimal(raw.trim());
             return parsed.compareTo(BigDecimal.ZERO) > 0 ? parsed : null;
         } catch (NumberFormatException ex) {
+            log.warn("Invalid app.risk.policy.review-balance-ratio value '{}'; rule R5 disabled", raw);
             return null;
         }
     }

@@ -5,7 +5,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Domain event payloads emitted to {@code risk.outbox} (RabbitMQ topic exchange {@code fintech.events}).
+ * Domain event payloads emitted to {@code outbox} table in schema {@code risk}
+ * (RabbitMQ topic exchange {@code fintech.events}).
  */
 public final class RiskEvents {
 

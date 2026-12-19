@@ -198,10 +198,15 @@ public final class DecisionPolicyEvaluator {
         if (balanceRatio == null) {
             return degraded ? 500 : 100;
         }
-        int scaled = balanceRatio.multiply(BigDecimal.valueOf(1000))
-                .setScale(0, RoundingMode.HALF_UP)
-                .intValue();
-        return Math.max(0, Math.min(1000, scaled));
+        BigDecimal scaled = balanceRatio.multiply(BigDecimal.valueOf(1000))
+                .setScale(0, RoundingMode.HALF_UP);
+        if (scaled.compareTo(BigDecimal.ZERO) <= 0) {
+            return 0;
+        }
+        if (scaled.compareTo(BigDecimal.valueOf(1000)) >= 0) {
+            return 1000;
+        }
+        return scaled.intValue();
     }
 
     private static boolean isNearDrainExact(BigDecimal amount, BigDecimal senderOldBalance, BigDecimal reviewBalanceRatio) {

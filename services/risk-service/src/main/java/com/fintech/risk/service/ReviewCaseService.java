@@ -129,8 +129,9 @@ public class ReviewCaseService {
                 : PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
                 Sort.by(Sort.Order.desc("priority"), Sort.Order.asc("deadline")));
 
+        // Omit snapshot evidence from queue listing so full proof is accessible ONLY via audited GET /risk/cases/{id}
         return reviewCaseRepository.findAll(spec, sorted)
-                .map(rc -> ReviewCaseResponse.from(rc, parseJson(rc.getSnapshotJson())));
+                .map(rc -> ReviewCaseResponse.from(rc, null));
     }
 
     private record EnrichmentTarget(String snapshotJson, UUID senderId, UUID receiverId, boolean partial) {
@@ -326,8 +327,9 @@ public class ReviewCaseService {
 
     @Transactional(readOnly = true)
     public Page<ReviewCaseResponse> getAnalystHistory(UUID analystId, Pageable pageable) {
+        // Omit snapshot evidence from history listing so full proof is accessible ONLY via audited GET /risk/cases/{id}
         return reviewCaseRepository.findByResolvedByOrderByResolvedAtDesc(analystId, pageable)
-                .map(rc -> ReviewCaseResponse.from(rc, parseJson(rc.getSnapshotJson())));
+                .map(rc -> ReviewCaseResponse.from(rc, null));
     }
 
     @Transactional(readOnly = true)
@@ -361,7 +363,6 @@ public class ReviewCaseService {
         );
     }
 
-    @Transactional(readOnly = true)
     public void refreshOpenQueueMetrics() {
         if (riskMetrics == null) {
             return;

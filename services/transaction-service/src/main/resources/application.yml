@@ -51,6 +51,8 @@ app:
     stuck-after-seconds: 120
   risk:
     url: ${APP_RISK_URL:http://localhost:8084}
+    connect-timeout-ms: ${APP_RISK_CONNECT_TIMEOUT_MS:800}
+    read-timeout-ms: ${APP_RISK_READ_TIMEOUT_MS:3000}
   security:
     service-token:
       enabled: ${APP_SECURITY_SERVICE_TOKEN_ENABLED:false}

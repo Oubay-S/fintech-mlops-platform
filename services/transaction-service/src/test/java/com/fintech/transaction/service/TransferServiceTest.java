@@ -190,6 +190,11 @@ class TransferServiceTest {
 
         assertThat(response.status()).isEqualTo(TransferStatus.PENDING_REVIEW);
         assertThat(response.message()).contains("security review");
+        org.mockito.ArgumentCaptor<com.fintech.transaction.dto.DecisionRequest> reqCaptor =
+                org.mockito.ArgumentCaptor.forClass(com.fintech.transaction.dto.DecisionRequest.class);
+        verify(riskClient).evaluateTransfer(reqCaptor.capture());
+        assertThat(reqCaptor.getValue().senderStatus()).isEqualTo("ACTIVE");
+        assertThat(reqCaptor.getValue().receiverStatus()).isEqualTo("ACTIVE");
         verify(outboxService).enqueue(any());
     }
 

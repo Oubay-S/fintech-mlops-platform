@@ -68,6 +68,24 @@ public class EvidenceEnrichmentClient {
     public record SnapshotResult(String snapshotJson, boolean partial) {
     }
 
+    /**
+     * Builds the base case snapshot synchronously with ZERO downstream HTTP calls so
+     * {@code POST /internal/decisions} stays strictly within the §17.4 latency budget.
+     * Party profiles and activity summaries are populated lazily (outside any DB tx)
+     * on first {@code GET /risk/cases/{id}} view (Plan V2.3 §11.8).
+     */
+    public SnapshotResult buildBaseSnapshot(UUID transferId,
+                                            UUID senderId,
+                                            UUID receiverId,
+                                            BigDecimal amount,
+                                            String transferType,
+                                            BigDecimal balanceRatio,
+                                            DecisionPolicyEvaluator.PolicyResult policyResult,
+                                            MlPredictResponse mlResponse) {
+        ObjectNode root = createBaseNode(transferId, senderId, receiverId, amount, transferType, balanceRatio, policyResult, mlResponse);
+        return new SnapshotResult(toJson(root), true);
+    }
+
     public SnapshotResult buildSnapshot(UUID transferId,
                                         UUID senderId,
                                         UUID receiverId,
@@ -76,6 +94,20 @@ public class EvidenceEnrichmentClient {
                                         BigDecimal balanceRatio,
                                         DecisionPolicyEvaluator.PolicyResult policyResult,
                                         MlPredictResponse mlResponse) {
+        ObjectNode root = createBaseNode(transferId, senderId, receiverId, amount, transferType, balanceRatio, policyResult, mlResponse);
+        boolean partial = populatePartyEvidence(root, senderId, receiverId);
+        root.put("enrichedAt", Instant.now().toString());
+        return new SnapshotResult(toJson(root), partial);
+    }
+
+    private ObjectNode createBaseNode(UUID transferId,
+                                      UUID senderId,
+                                      UUID receiverId,
+                                      BigDecimal amount,
+                                      String transferType,
+                                      BigDecimal balanceRatio,
+                                      DecisionPolicyEvaluator.PolicyResult policyResult,
+                                      MlPredictResponse mlResponse) {
         ObjectNode root = objectMapper.createObjectNode();
 
         ObjectNode transferNode = root.putObject("transfer");
@@ -113,10 +145,7 @@ public class EvidenceEnrichmentClient {
                 modelNode.put("inferenceMs", mlResponse.inferenceMs());
             }
         }
-
-        boolean partial = populatePartyEvidence(root, senderId, receiverId);
-        root.put("enrichedAt", Instant.now().toString());
-        return new SnapshotResult(toJson(root), partial);
+        return root;
     }
 
     /**

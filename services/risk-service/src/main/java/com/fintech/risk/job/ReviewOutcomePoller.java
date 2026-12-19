@@ -5,6 +5,7 @@ import com.fintech.risk.domain.ReviewOutcomeOutbox;
 import com.fintech.risk.dto.ReviewOutcomePayload;
 import com.fintech.risk.repository.ReviewOutcomeOutboxRepository;
 import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,14 +27,12 @@ import org.springframework.web.client.RestTemplate;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Multi-replica safe poller delivering reliable HTTP review-outcome commands from
- * {@code risk.review_outcome_outbox} to {@code transaction-service}
- * ({@code POST /internal/transfers/{id}/review-outcome}) with exponential backoff until 2xx ACK.
+ * {@code review_outcome_outbox} to {@code transaction-service}
+ * ({@code POST /internal/transfers/{id}/review-outcome}) with DB-persisted exponential backoff
+ * ({@code next_attempt_at}) until 2xx ACK.
  */
 @Component
 public class ReviewOutcomePoller {
@@ -47,7 +46,6 @@ public class ReviewOutcomePoller {
     private final ObjectProvider<ServiceTokenProvider> serviceTokenProvider;
     private final Counter deliveryFailureCounter;
     private final TransactionTemplate txTemplate;
-    private final Map<UUID, Instant> retrySchedule = new ConcurrentHashMap<>();
 
     @Autowired
     public ReviewOutcomePoller(ReviewOutcomeOutboxRepository repository,
@@ -80,12 +78,17 @@ public class ReviewOutcomePoller {
                 ? transactionUrl.substring(0, transactionUrl.length() - 1)
                 : transactionUrl;
         this.serviceTokenProvider = serviceTokenProvider;
-        this.deliveryFailureCounter = meterRegistry != null
-                ? Counter.builder("fintech_outbox_delivery_failures_total")
-                .description("Total number of failed outbox event delivery attempts")
-                .tag("target", "http_review_outcome")
-                .register(meterRegistry)
-                : null;
+        if (meterRegistry != null) {
+            Gauge.builder("fintech_review_outcome_outbox_pending", repository, ReviewOutcomeOutboxRepository::countByDeliveredAtIsNull)
+                    .description("Number of undelivered review outcome HTTP commands waiting in review_outcome_outbox")
+                    .register(meterRegistry);
+            this.deliveryFailureCounter = Counter.builder("fintech_outbox_delivery_failures_total")
+                    .description("Total number of failed outbox event delivery attempts")
+                    .tag("target", "http_review_outcome")
+                    .register(meterRegistry);
+        } else {
+            this.deliveryFailureCounter = null;
+        }
         if (transactionManager != null) {
             this.txTemplate = new TransactionTemplate(transactionManager);
             this.txTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -102,9 +105,8 @@ public class ReviewOutcomePoller {
     @Scheduled(fixedDelayString = "${app.risk.review.outcome-poller-ms:1000}")
     public void pollAndDeliver() {
         Instant now = Instant.now();
-        retrySchedule.entrySet().removeIf(entry -> now.isAfter(entry.getValue()));
 
-        List<ReviewOutcomeOutbox> pending = fetchPendingBatch();
+        List<ReviewOutcomeOutbox> pending = fetchPendingBatch(now);
         if (pending == null || pending.isEmpty()) {
             return;
         }
@@ -114,36 +116,33 @@ public class ReviewOutcomePoller {
                 deliverRow(row);
                 Instant deliveredAt = Instant.now();
                 row.setDeliveredAt(deliveredAt);
-                retrySchedule.remove(row.getEventId());
-                persistOutcome(row, true, deliveredAt);
+                persistOutcome(row, true, deliveredAt, null);
                 log.info("Delivered review outcome {} for transfer {} (case {})",
                         row.getOutcome(), row.getTransferId(), row.getCaseId());
             } catch (Exception ex) {
-                row.setAttempts(row.getAttempts() + 1);
+                int nextAttempts = row.getAttempts() + 1;
+                long backoffSeconds = (long) Math.min(Math.pow(2, nextAttempts), 300);
+                Instant nextAttemptAt = Instant.now().plusSeconds(backoffSeconds);
+                row.setAttempts(nextAttempts);
+                row.setNextAttemptAt(nextAttemptAt);
                 if (deliveryFailureCounter != null) {
                     deliveryFailureCounter.increment();
                 }
-                persistOutcome(row, false, null);
-                long backoffSeconds = (long) Math.min(Math.pow(2, row.getAttempts()), 300);
-                retrySchedule.put(row.getEventId(), Instant.now().plusSeconds(backoffSeconds));
-                log.warn("Failed to deliver review outcome {} for transfer {} (attempt {}). Retrying in {}s: {}",
-                        row.getOutcome(), row.getTransferId(), row.getAttempts(), backoffSeconds, ex.getMessage());
+                persistOutcome(row, false, null, nextAttemptAt);
+                log.warn("Failed to deliver review outcome {} for transfer {} (attempt {}). Retrying at {}: {}",
+                        row.getOutcome(), row.getTransferId(), nextAttempts, nextAttemptAt, ex.getMessage());
             }
         }
     }
 
-    private List<ReviewOutcomeOutbox> fetchPendingBatch() {
+    private List<ReviewOutcomeOutbox> fetchPendingBatch(Instant now) {
         if (txTemplate == null) {
-            return retrySchedule.isEmpty()
-                    ? repository.findPendingOutcomes(PageRequest.of(0, BATCH_SIZE))
-                    : repository.findPendingOutcomesExcluding(retrySchedule.keySet(), PageRequest.of(0, BATCH_SIZE));
+            return repository.findDuePendingOutcomes(now, PageRequest.of(0, BATCH_SIZE));
         }
-        return txTemplate.execute(status -> retrySchedule.isEmpty()
-                ? repository.findPendingOutcomes(PageRequest.of(0, BATCH_SIZE))
-                : repository.findPendingOutcomesExcluding(retrySchedule.keySet(), PageRequest.of(0, BATCH_SIZE)));
+        return txTemplate.execute(status -> repository.findDuePendingOutcomes(now, PageRequest.of(0, BATCH_SIZE)));
     }
 
-    private void persistOutcome(ReviewOutcomeOutbox row, boolean delivered, Instant deliveredAt) {
+    private void persistOutcome(ReviewOutcomeOutbox row, boolean delivered, Instant deliveredAt, Instant nextAttemptAt) {
         if (txTemplate == null) {
             repository.saveAll(List.of(row));
             return;
@@ -156,7 +155,12 @@ public class ReviewOutcomePoller {
                             managed.setDeliveredAt(deliveredAt);
                         }
                     } else {
-                        managed.setAttempts(managed.getAttempts() + 1);
+                        int attempts = managed.getAttempts() + 1;
+                        long backoffSeconds = (long) Math.min(Math.pow(2, attempts), 300);
+                        managed.setAttempts(attempts);
+                        managed.setNextAttemptAt(nextAttemptAt != null
+                                ? nextAttemptAt
+                                : Instant.now().plusSeconds(backoffSeconds));
                     }
                     repository.save(managed);
                 });

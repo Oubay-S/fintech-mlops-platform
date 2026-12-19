@@ -50,6 +50,9 @@ public class ReviewOutcomeOutbox {
     @Column(nullable = false)
     private int attempts = 0;
 
+    @Column(name = "next_attempt_at", nullable = false)
+    private Instant nextAttemptAt = Instant.now();
+
     public ReviewOutcomeOutbox() {
     }
 
@@ -61,6 +64,7 @@ public class ReviewOutcomeOutbox {
         this.correlationId = correlationId;
         this.createdAt = Instant.now();
         this.attempts = 0;
+        this.nextAttemptAt = this.createdAt;
     }
 
     public Long getId() {
@@ -105,5 +109,13 @@ public class ReviewOutcomeOutbox {
 
     public void setAttempts(int attempts) {
         this.attempts = attempts;
+    }
+
+    public Instant getNextAttemptAt() {
+        return nextAttemptAt;
+    }
+
+    public void setNextAttemptAt(Instant nextAttemptAt) {
+        this.nextAttemptAt = nextAttemptAt;
     }
 }

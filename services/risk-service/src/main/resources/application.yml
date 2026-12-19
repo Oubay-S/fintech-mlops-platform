@@ -51,8 +51,8 @@ app:
   ml:
     url: ${ML_SERVING_URL:http://localhost:8000}
     internal-api-key: ${ML_INTERNAL_API_KEY:}
-    connect-timeout-ms: ${APP_ML_CONNECT_TIMEOUT_MS:500}
-    read-timeout-ms: ${APP_ML_READ_TIMEOUT_MS:1500}
+    connect-timeout-ms: ${APP_ML_CONNECT_TIMEOUT_MS:400}
+    read-timeout-ms: ${APP_ML_READ_TIMEOUT_MS:1000}
     viz-cache-ttl-seconds: ${APP_ML_VIZ_CACHE_TTL_SECONDS:300}
     resilience:
       sliding-window-size: ${APP_ML_CB_WINDOW_SIZE:20}

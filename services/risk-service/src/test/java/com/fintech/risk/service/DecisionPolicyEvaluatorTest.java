@@ -156,6 +156,7 @@ class DecisionPolicyEvaluatorTest {
         assertThat(DecisionPolicyEvaluator.computePriority(null, true)).isEqualTo(500);
         assertThat(DecisionPolicyEvaluator.computePriority(new BigDecimal("0.85"), false)).isEqualTo(850);
         assertThat(DecisionPolicyEvaluator.computePriority(new BigDecimal("1.50"), false)).isEqualTo(1000);
+        assertThat(DecisionPolicyEvaluator.computePriority(new BigDecimal("99999999.00"), false)).isEqualTo(1000);
     }
 
     @Test
