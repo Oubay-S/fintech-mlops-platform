@@ -1,0 +1,57 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:risk_db;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;INIT=CREATE SCHEMA IF NOT EXISTS risk
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    properties:
+      hibernate:
+        default_schema: risk
+  flyway:
+    enabled: false
+  rabbitmq:
+    listener:
+      simple:
+        auto-startup: false
+
+app:
+  jwt:
+    issuer: fintech-auth-test
+    audience: fintech-platform-test
+  services:
+    customer-url: http://localhost:8082
+    transaction-url: http://localhost:8083
+  security:
+    service-token:
+      enabled: false
+  ml:
+    url: http://localhost:8000
+    internal-api-key: ""
+    connect-timeout-ms: 300
+    read-timeout-ms: 600
+    resilience:
+      sliding-window-size: 20
+      minimum-number-of-calls: 4
+      failure-rate-threshold: 50
+      slow-call-rate-threshold: 50
+      slow-call-duration-ms: 500
+      wait-duration-in-open-state-seconds: 10
+      permitted-calls-in-half-open-state: 3
+      retry-max-attempts: 2
+      retry-wait-ms: 20
+      bulkhead-max-concurrent-calls: 25
+  risk:
+    policy:
+      version: v2.3
+      review-balance-ratio: 0.8
+    review:
+      expiry-hours: 24
+      claim-expiry-minutes: 15
+      max-open: 500
+      expiry-check-ms: 600000
+      claim-expiry-check-ms: 600000
+      outcome-poller-ms: 600000
+      metrics-refresh-ms: 600000
