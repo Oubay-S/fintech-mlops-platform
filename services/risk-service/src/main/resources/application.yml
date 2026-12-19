@@ -1,0 +1,94 @@
+server:
+  port: 8084
+  shutdown: graceful
+
+spring:
+  application:
+    name: risk-service
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/fintech?currentSchema=risk}
+    username: ${SPRING_DATASOURCE_USERNAME:fintech_user}
+    password: ${SPRING_DATASOURCE_PASSWORD:changeme_postgres}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: risk
+  flyway:
+    enabled: true
+    schemas: risk
+    default-schema: risk
+    baseline-on-migrate: true
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME:guest}
+    password: ${SPRING_RABBITMQ_PASSWORD:guest}
+
+app:
+  jwt:
+    jwk-set-uri: ${APP_JWT_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+    issuer: ${APP_JWT_ISSUER:fintech-auth-service}
+    audience: ${APP_JWT_AUDIENCE:fintech-platform}
+  messaging:
+    exchange: fintech.events
+  services:
+    customer-url: ${APP_CUSTOMER_URL:http://localhost:8082}
+    transaction-url: ${APP_TRANSACTION_URL:http://localhost:8083}
+    enrichment-connect-timeout-ms: ${APP_ENRICHMENT_CONNECT_TIMEOUT_MS:500}
+    enrichment-read-timeout-ms: ${APP_ENRICHMENT_READ_TIMEOUT_MS:1000}
+  security:
+    service-token:
+      enabled: ${APP_SECURITY_SERVICE_TOKEN_ENABLED:false}
+      auth-url: ${APP_SERVICE_TOKEN_AUTH_URL:http://localhost:8081/internal/auth/service-token}
+      client-id: ${APP_SERVICE_TOKEN_CLIENT_ID:risk-service}
+      client-secret: ${APP_SERVICE_TOKEN_CLIENT_SECRET:}
+  ml:
+    url: ${ML_SERVING_URL:http://localhost:8000}
+    internal-api-key: ${ML_INTERNAL_API_KEY:}
+    connect-timeout-ms: ${APP_ML_CONNECT_TIMEOUT_MS:500}
+    read-timeout-ms: ${APP_ML_READ_TIMEOUT_MS:1500}
+    viz-cache-ttl-seconds: ${APP_ML_VIZ_CACHE_TTL_SECONDS:300}
+    resilience:
+      sliding-window-size: ${APP_ML_CB_WINDOW_SIZE:20}
+      minimum-number-of-calls: ${APP_ML_CB_MIN_CALLS:20}
+      failure-rate-threshold: ${APP_ML_CB_FAILURE_RATE:50}
+      slow-call-rate-threshold: ${APP_ML_CB_SLOW_CALL_RATE:50}
+      slow-call-duration-ms: ${APP_ML_CB_SLOW_CALL_MS:1000}
+      wait-duration-in-open-state-seconds: ${APP_ML_CB_OPEN_WAIT_SECONDS:10}
+      permitted-calls-in-half-open-state: ${APP_ML_CB_HALF_OPEN_CALLS:3}
+      retry-max-attempts: ${APP_ML_RETRY_MAX_ATTEMPTS:2}
+      retry-wait-ms: ${APP_ML_RETRY_WAIT_MS:50}
+      bulkhead-max-concurrent-calls: ${APP_ML_BULKHEAD_MAX_CALLS:25}
+  risk:
+    policy:
+      version: ${RISK_POLICY_VERSION:v2.3}
+      # Optional near-drain rule R5 (amount / sender_old_balance >= threshold). Blank/unset disables R5.
+      review-balance-ratio: ${RISK_POLICY_REVIEW_BALANCE_RATIO:0.8}
+    review:
+      expiry-hours: ${RISK_REVIEW_EXPIRY_HOURS:24}
+      claim-expiry-minutes: ${RISK_REVIEW_CLAIM_EXPIRY_MINUTES:15}
+      max-open: ${RISK_REVIEW_MAX_OPEN:500}
+      expiry-check-ms: ${RISK_REVIEW_EXPIRY_CHECK_MS:60000}
+      claim-expiry-check-ms: ${RISK_REVIEW_CLAIM_EXPIRY_CHECK_MS:60000}
+      outcome-poller-ms: ${RISK_REVIEW_OUTCOME_POLLER_MS:1000}
+      metrics-refresh-ms: ${RISK_REVIEW_METRICS_REFRESH_MS:15000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      service: ${spring.application.name}
