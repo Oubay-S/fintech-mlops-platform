@@ -74,7 +74,7 @@ public class TransferService {
         // Phase 1: Tx1 - Funds check and hold (commits immediately via TransferTxService)
         TransferTxService.Tx1Result tx1Result = transferTxService.executeTx1(senderId, request, paymentRequestId, idempotencyKeyId);
 
-        // Call Risk service outside any DB transaction
+        // Call Risk service outside any DB transaction (including owner statuses for Rule R1)
         DecisionRequest decisionRequest = new DecisionRequest(
                 tx1Result.transferId(),
                 senderId,
@@ -84,7 +84,9 @@ public class TransferService {
                 tx1Result.senderOldBalance(),
                 tx1Result.senderOldBalance().subtract(request.amount()),
                 tx1Result.receiverOldBalance(),
-                tx1Result.receiverOldBalance().add(request.amount())
+                tx1Result.receiverOldBalance().add(request.amount()),
+                tx1Result.senderStatus(),
+                tx1Result.receiverStatus()
         );
         DecisionResponse decision = riskClient.evaluateTransfer(decisionRequest);
 

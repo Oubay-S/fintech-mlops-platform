@@ -54,10 +54,12 @@ public class StuckTransferReconciler {
 
         for (Transfer transfer : stuckTransfers) {
             try {
-                BigDecimal senderBal = walletRepository.findByUserId(transfer.getSenderId())
-                        .map(w -> w.getBalance()).orElse(BigDecimal.ZERO);
-                BigDecimal receiverBal = walletRepository.findByUserId(transfer.getReceiverId())
-                        .map(w -> w.getBalance()).orElse(BigDecimal.ZERO);
+                var senderWalletOpt = walletRepository.findByUserId(transfer.getSenderId());
+                var receiverWalletOpt = walletRepository.findByUserId(transfer.getReceiverId());
+                BigDecimal senderBal = senderWalletOpt.map(w -> w.getBalance()).orElse(BigDecimal.ZERO);
+                BigDecimal receiverBal = receiverWalletOpt.map(w -> w.getBalance()).orElse(BigDecimal.ZERO);
+                String senderStatus = senderWalletOpt.map(w -> w.getOwnerStatus() != null ? w.getOwnerStatus().name() : null).orElse(null);
+                String receiverStatus = receiverWalletOpt.map(w -> w.getOwnerStatus() != null ? w.getOwnerStatus().name() : null).orElse(null);
 
                 DecisionRequest request = new DecisionRequest(
                         transfer.getId(),
@@ -68,7 +70,9 @@ public class StuckTransferReconciler {
                         senderBal,
                         senderBal.subtract(transfer.getAmount()),
                         receiverBal,
-                        receiverBal.add(transfer.getAmount())
+                        receiverBal.add(transfer.getAmount()),
+                        senderStatus,
+                        receiverStatus
                 );
 
                 DecisionResponse decision = riskClient.evaluateTransfer(request);
