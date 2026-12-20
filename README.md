@@ -192,12 +192,23 @@ make up
 ```
 *(Alternative: `docker compose up -d`)*
 
-This single command starts:
-1. **PostgreSQL 16:** Automatically initializes the 6 schemas (`auth`, `customer`, `transaction`, `risk`, `notification`, `audit`).
+This single command starts the lightweight infrastructure only (under 1.4 GB RAM):
+1. **PostgreSQL 15 (`postgres:15-alpine`, host port `5433`):** Initializes the 6 isolated schemas (`auth`, `customer`, `transaction`, `risk`, `notification`, `audit`) with one dedicated `LOGIN` role per schema, plus an isolated `mlflow` database/role (idempotent `postgres-init` job on every `up`). The Kubernetes target uses `postgres:16-alpine`; inside Docker/Kubernetes the database is always `postgres:5432`.
 2. **MinIO Object Store:** Provisions S3 storage with the `mlflow-artifacts` bucket.
-3. **MLflow Tracking Server:** Connected to Postgres backend store and MinIO.
+3. **MLflow Tracking Server:** Connected to the `mlflow` Postgres database and MinIO.
 4. **RabbitMQ Broker:** Pre-configured with management dashboard on port `15672`.
 5. **Mailpit SMTP Catcher:** Captures development emails on port `8025`.
+
+### 3b. Optional: Run the Application Services (`app` profile)
+Once you want the delivered microservices and ML Serving on top of the infrastructure:
+```bash
+make up-app
+```
+*(Alternative: `docker compose --profile app up -d --build`)*
+
+This starts `auth-service` (`:8081`), `customer-service` (`:8082`), `transaction-service` (`:8083`), `risk-service` (`:8084`) and `ml-serving` (`:8000`), wired to `postgres:5432`, `rabbitmq:5672`, `minio:9000` and `mlflow:5000`. `ml-serving` reports `503` on `/health/ready` until a model is seeded in MLflow (`docs/devops-handoff-phase1.md` §4). `api-gateway` (`:8080`), `notification-service` (`:8085`), `audit-service` (`:8086`) and `frontend/` (`:3000`) will be added once implemented (issues #1, #6, #55).
+
+See [docs/local-dev.md](docs/local-dev.md) for the complete guide (roles, probes, seeding, reset).
 
 ### 4. Service Access & Web Interfaces
 
@@ -207,15 +218,17 @@ This single command starts:
 | **RabbitMQ Management** | [http://localhost:15672](http://localhost:15672) | `guest` / `guest` |
 | **Mailpit (Email Catcher)** | [http://localhost:8025](http://localhost:8025) | None |
 | **MinIO Console** | [http://localhost:9001](http://localhost:9001) | `minioadmin` / `changeme_minio` |
-| **PostgreSQL 16** | `localhost:5432` | DB: `fintech`<br>User: `fintech_user`<br>Pass: `changeme_postgres` |
+| **PostgreSQL 15 (local Compose)** | `localhost:5433` | DB: `fintech`<br>Bootstrap: `fintech_user` / `changeme_postgres`<br>Per-schema roles: `auth_user`, `customer_user`, `transaction_user`, `risk_user`, `notification_user`, `audit_user` |
 
 ### 5. Stop the Stack
 ```bash
 make down
 ```
+*(Equivalent: `docker compose --profile app down` — stops infrastructure and any `app` profile containers.)*
+
 To purge all database volumes and start completely fresh:
 ```bash
-docker compose down -v
+docker compose --profile app down -v
 ```
 
 ---
