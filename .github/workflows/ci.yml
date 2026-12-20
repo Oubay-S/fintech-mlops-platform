@@ -52,6 +52,7 @@ jobs:
       frontend: ${{ steps.changes.outputs.frontend }}
       k8s: ${{ steps.changes.outputs.k8s }}
       compose: ${{ steps.changes.outputs.compose }}
+      docker_inputs: ${{ steps.changes.outputs.docker_inputs }}
       workflow: ${{ steps.changes.outputs.workflow }}
     steps:
       - name: Checkout Code
@@ -77,6 +78,9 @@ jobs:
               - 'docker-compose.yml'
               - 'infra/**'
               - '.env.example'
+            docker_inputs:
+              - '.trivyignore.yaml'
+              - '.dockerignore'
             workflow:
               - '.github/workflows/**'
 
@@ -138,6 +142,7 @@ jobs:
       (needs.filter.outputs.services == 'true' ||
        needs.filter.outputs.ml == 'true' ||
        needs.filter.outputs.compose == 'true' ||
+       needs.filter.outputs.docker_inputs == 'true' ||
        needs.filter.outputs.workflow == 'true') &&
       needs.backend-services.result != 'failure' &&
       needs.backend-services.result != 'cancelled'
@@ -260,7 +265,6 @@ jobs:
           vuln-type: 'os,library'
           scanners: 'vuln'
           severity: 'CRITICAL'
-          ignore-unfixed: true
           format: 'table'
           exit-code: ${{ matrix.trivy-exit-code }}
           trivyignores: '.trivyignore.yaml'
@@ -377,15 +381,29 @@ jobs:
       - name: Install manifest and workflow validators
         run: |
           set -euo pipefail
-          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz \
-            | sudo tar -xz -C /usr/local/bin kubeconform
-          curl -fsSL https://github.com/stackrox/kube-linter/releases/download/v0.8.3/kube-linter-linux.tar.gz \
-            | sudo tar -xz -C /usr/local/bin kube-linter
-          curl -fsSL https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
-            | sudo tar -xz -C /usr/local/bin actionlint
-          kubeconform -v
-          kube-linter version
-          actionlint --version
+          bindir="$RUNNER_TEMP/bin"
+          mkdir -p "$bindir"
+          cd "$RUNNER_TEMP"
+
+          curl -fsSL -o kubeconform.tar.gz \
+            https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform.tar.gz" | sha256sum -c -
+          tar -xzf kubeconform.tar.gz -C "$bindir" kubeconform
+
+          curl -fsSL -o kube-linter.tar.gz \
+            https://github.com/stackrox/kube-linter/releases/download/v0.8.3/kube-linter-linux.tar.gz
+          echo "1a6d8419b11971372971fdbc22682b684ebfb7cf1c39591662d1b6ca736c41df  kube-linter.tar.gz" | sha256sum -c -
+          tar -xzf kube-linter.tar.gz -C "$bindir" kube-linter
+
+          curl -fsSL -o actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz" | sha256sum -c -
+          tar -xzf actionlint.tar.gz -C "$bindir" actionlint
+
+          echo "$bindir" >> "$GITHUB_PATH"
+          "$bindir/kubeconform" -v
+          "$bindir/kube-linter" version
+          "$bindir/actionlint" --version
 
       - name: Lint GitHub Actions workflows
         run: actionlint -color
@@ -470,7 +488,6 @@ jobs:
           vuln-type: 'os,library'
           scanners: 'vuln'
           severity: 'CRITICAL'
-          ignore-unfixed: true
           format: 'table'
           exit-code: '1'
           trivyignores: '.trivyignore.yaml'
@@ -485,7 +502,6 @@ jobs:
           vuln-type: 'os,library'
           scanners: 'vuln'
           severity: 'CRITICAL,HIGH'
-          ignore-unfixed: true
           format: 'table'
           exit-code: '0'
           trivyignores: '.trivyignore.yaml'
@@ -512,7 +528,7 @@ jobs:
       - name: Verify All Gates Passed
         run: |
           echo "Verifying job results..."
-          RESULTS="${{ needs.gitleaks.result }} ${{ needs.backend-services.result }} ${{ needs.docker-images.result }} ${{ needs.ml-services.result }} ${{ needs.frontend.result }} ${{ needs.k8s-validation.result }} ${{ needs.compose-validation.result }} ${{ needs.trivy-security.result }}"
+          RESULTS="${{ needs.gitleaks.result }} ${{ needs.filter.result }} ${{ needs.backend-services.result }} ${{ needs.docker-images.result }} ${{ needs.ml-services.result }} ${{ needs.frontend.result }} ${{ needs.k8s-validation.result }} ${{ needs.compose-validation.result }} ${{ needs.trivy-security.result }}"
           echo "Job statuses: $RESULTS"
           if echo "$RESULTS" | grep -qE "failure|cancelled"; then
             echo "❌ One or more CI Quality Gate jobs failed or were cancelled."
