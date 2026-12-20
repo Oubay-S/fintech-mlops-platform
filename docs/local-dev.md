@@ -19,7 +19,7 @@ This guide explains how to start, verify, and stop the lightweight local stack:
    cp .env.example .env
    ```
    *(Adjust dummy passwords in `.env` if desired; `.env` is ignored by Git and never committed.)*
-   If you have an older `.env`, refresh it from `.env.example` so it contains the per-schema DB credentials (`*_DB_USER` / `*_DB_PASSWORD`), `MLFLOW_DB_*`, `POSTGRES_PORT=5433`, `APP_SERVICE_CLIENT_*_SECRET` and `INTERNAL_API_KEY`. Blank new variables fall back to the dummy defaults in `docker-compose.yml`; explicitly check `POSTGRES_PORT=5433`.
+   If you have an older `.env`, refresh it from `.env.example` so it contains the per-schema DB passwords (`*_DB_PASSWORD`), `MLFLOW_DB_PASSWORD`, `POSTGRES_PORT=5433`, `APP_SERVICE_CLIENT_*_SECRET` and `INTERNAL_API_KEY`. Role names (`auth_user`, …, `mlflow_user`) and the MLflow database name (`mlflow`) are fixed by the bootstrap script; only passwords are configurable. Blank new variables fall back to the dummy defaults in `docker-compose.yml`; explicitly check `POSTGRES_PORT=5433`.
 
 ---
 
@@ -39,7 +39,7 @@ Docker will:
    - Creates **one `LOGIN` role per schema** (`auth_user`, `customer_user`, `transaction_user`, `risk_user`, `notification_user`, `audit_user`), owns each schema by its dedicated role, revokes `PUBLIC` access and reassigns pre-existing objects to the schema owner. No role can read or write another schema.
    - Creates the isolated **`mlflow`** metadata database and **`mlflow_user`** role.
 3. Start **MinIO** and provision the S3 bucket `mlflow-artifacts` (credentials/bucket names from `.env`).
-4. Launch the **MLflow Tracking Server** backed by PostgreSQL database `mlflow` and MinIO bucket `mlflow-artifacts`.
+4. Launch the **MLflow Tracking Server** backed by PostgreSQL database `mlflow` and MinIO bucket `mlflow-artifacts` (its entrypoint URL-encodes `MLFLOW_DB_PASSWORD`, so reserved characters such as `@`, `:`, `/`, `#` and `%` are supported).
 5. Launch **RabbitMQ** with the management plugin enabled.
 6. Launch **Mailpit** to catch local development emails.
 

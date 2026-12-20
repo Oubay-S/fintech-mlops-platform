@@ -115,13 +115,9 @@ services:
     build: ./infra/docker/mlflow
     image: fintech-mlflow:v2.16.2
     container_name: fintech-mlflow
-    command: >
-      mlflow server
-      --host 0.0.0.0
-      --port 5000
-      --backend-store-uri postgresql://${MLFLOW_DB_USER:-mlflow_user}:${MLFLOW_DB_PASSWORD:-changeme_mlflow}@postgres:5432/${MLFLOW_DB_NAME:-mlflow}
-      --default-artifact-root s3://${MINIO_BUCKET:-mlflow-artifacts}/
     environment:
+      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:-changeme_mlflow}
+      MINIO_BUCKET: ${MINIO_BUCKET:-mlflow-artifacts}
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-changeme_minio}
@@ -203,8 +199,8 @@ services:
     image: fintech-auth-service:latest
     container_name: fintech-auth-service
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/fintech?currentSchema=auth
-      SPRING_DATASOURCE_USERNAME: ${AUTH_DB_USER:-auth_user}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-fintech}?currentSchema=auth
+      SPRING_DATASOURCE_USERNAME: auth_user
       SPRING_DATASOURCE_PASSWORD: ${AUTH_DB_PASSWORD:-changeme_auth}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: "5672"
@@ -257,8 +253,8 @@ services:
     image: fintech-customer-service:latest
     container_name: fintech-customer-service
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/fintech?currentSchema=customer
-      SPRING_DATASOURCE_USERNAME: ${CUSTOMER_DB_USER:-customer_user}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-fintech}?currentSchema=customer
+      SPRING_DATASOURCE_USERNAME: customer_user
       SPRING_DATASOURCE_PASSWORD: ${CUSTOMER_DB_PASSWORD:-changeme_customer}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: "5672"
@@ -306,8 +302,8 @@ services:
     image: fintech-transaction-service:latest
     container_name: fintech-transaction-service
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/fintech?currentSchema=transaction
-      SPRING_DATASOURCE_USERNAME: ${TRANSACTION_DB_USER:-transaction_user}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-fintech}?currentSchema=transaction
+      SPRING_DATASOURCE_USERNAME: transaction_user
       SPRING_DATASOURCE_PASSWORD: ${TRANSACTION_DB_PASSWORD:-changeme_transaction}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: "5672"
@@ -360,8 +356,8 @@ services:
     image: fintech-risk-service:latest
     container_name: fintech-risk-service
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/fintech?currentSchema=risk
-      SPRING_DATASOURCE_USERNAME: ${RISK_DB_USER:-risk_user}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-fintech}?currentSchema=risk
+      SPRING_DATASOURCE_USERNAME: risk_user
       SPRING_DATASOURCE_PASSWORD: ${RISK_DB_PASSWORD:-changeme_risk}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: "5672"

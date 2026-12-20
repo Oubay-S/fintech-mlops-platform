@@ -29,6 +29,7 @@ set -eu
 export PGHOST PGPORT PGUSER PGDATABASE
 
 psql --no-psqlrc --set=ON_ERROR_STOP=1 \
+  --set=app_db="$PGDATABASE" \
   --set=auth_pwd="$AUTH_DB_PASSWORD" \
   --set=customer_pwd="$CUSTOMER_DB_PASSWORD" \
   --set=transaction_pwd="$TRANSACTION_DB_PASSWORD" \
@@ -38,31 +39,63 @@ psql --no-psqlrc --set=ON_ERROR_STOP=1 \
   --set=mlflow_pwd="$MLFLOW_DB_PASSWORD" \
   <<'EOSQL'
 -- ---------------------------------------------------------------------------
--- 1. One LOGIN role per service schema (idempotent create + password sync)
+-- 1. Dedicated LOGIN roles (6 service roles + mlflow_user)
 -- ---------------------------------------------------------------------------
+-- Create missing roles, then normalize attributes and password on every run.
+-- Pre-existing local volumes must not keep elevated privileges on these roles.
 SELECT format('CREATE ROLE %I LOGIN', 'auth_user')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'auth_user')\gexec
-ALTER ROLE auth_user WITH LOGIN PASSWORD :'auth_pwd';
+ALTER ROLE auth_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'auth_pwd';
 
 SELECT format('CREATE ROLE %I LOGIN', 'customer_user')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'customer_user')\gexec
-ALTER ROLE customer_user WITH LOGIN PASSWORD :'customer_pwd';
+ALTER ROLE customer_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'customer_pwd';
 
 SELECT format('CREATE ROLE %I LOGIN', 'transaction_user')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'transaction_user')\gexec
-ALTER ROLE transaction_user WITH LOGIN PASSWORD :'transaction_pwd';
+ALTER ROLE transaction_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'transaction_pwd';
 
 SELECT format('CREATE ROLE %I LOGIN', 'risk_user')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'risk_user')\gexec
-ALTER ROLE risk_user WITH LOGIN PASSWORD :'risk_pwd';
+ALTER ROLE risk_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'risk_pwd';
 
 SELECT format('CREATE ROLE %I LOGIN', 'notification_user')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'notification_user')\gexec
-ALTER ROLE notification_user WITH LOGIN PASSWORD :'notification_pwd';
+ALTER ROLE notification_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'notification_pwd';
 
 SELECT format('CREATE ROLE %I LOGIN', 'audit_user')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'audit_user')\gexec
-ALTER ROLE audit_user WITH LOGIN PASSWORD :'audit_pwd';
+ALTER ROLE audit_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'audit_pwd';
+
+SELECT format('CREATE ROLE %I LOGIN', 'mlflow_user')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mlflow_user')\gexec
+ALTER ROLE mlflow_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'mlflow_pwd';
+
+-- Remove every role membership from the managed roles. Otherwise a
+-- pre-existing role could keep inherited privileges (e.g. pg_read_all_data)
+-- even after its own attributes are normalized and PUBLIC is revoked.
+DO $$
+DECLARE
+  managed_roles text[] := ARRAY[
+    'auth_user', 'customer_user', 'transaction_user', 'risk_user',
+    'notification_user', 'audit_user', 'mlflow_user'
+  ];
+  member_role text;
+  granted_role text;
+BEGIN
+  FOREACH member_role IN ARRAY managed_roles
+  LOOP
+    FOR granted_role IN
+      SELECT DISTINCT g.rolname
+      FROM pg_catalog.pg_auth_members am
+      JOIN pg_catalog.pg_roles g ON g.oid = am.roleid
+      JOIN pg_catalog.pg_roles m ON m.oid = am.member
+      WHERE m.rolname = member_role
+    LOOP
+      EXECUTE format('REVOKE %I FROM %I', granted_role, member_role);
+    END LOOP;
+  END LOOP;
+END $$;
 
 -- ---------------------------------------------------------------------------
 -- 2. Six isolated schemas, each owned by its own service role
@@ -162,21 +195,23 @@ END $$;
 -- `CREATE SCHEMA IF NOT EXISTS <schema>;` as the service role (PostgreSQL
 -- checks that privilege even when the schema already exists). Schema-level
 -- isolation is still enforced: each role only has privileges on its schema.
-REVOKE ALL ON DATABASE fintech FROM PUBLIC;
-GRANT CONNECT, CREATE ON DATABASE fintech TO
+REVOKE ALL ON DATABASE :"app_db" FROM PUBLIC;
+REVOKE ALL ON DATABASE :"app_db" FROM
+  auth_user, customer_user, transaction_user, risk_user,
+  notification_user, audit_user, mlflow_user;
+GRANT CONNECT, CREATE ON DATABASE :"app_db" TO
   auth_user, customer_user, transaction_user, risk_user,
   notification_user, audit_user;
 
 -- ---------------------------------------------------------------------------
--- 3. Isolated MLflow metadata database and role
+-- 3. Isolated MLflow metadata database (fixed names: mlflow / mlflow_user)
 -- ---------------------------------------------------------------------------
-SELECT format('CREATE ROLE %I LOGIN', 'mlflow_user')
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mlflow_user')\gexec
-ALTER ROLE mlflow_user WITH LOGIN PASSWORD :'mlflow_pwd';
-
 SELECT 'CREATE DATABASE mlflow OWNER mlflow_user'
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'mlflow')\gexec
 ALTER DATABASE mlflow OWNER TO mlflow_user;
 REVOKE ALL ON DATABASE mlflow FROM PUBLIC;
+REVOKE ALL ON DATABASE mlflow FROM
+  auth_user, customer_user, transaction_user, risk_user,
+  notification_user, audit_user, mlflow_user;
 GRANT CONNECT ON DATABASE mlflow TO mlflow_user;
 EOSQL
