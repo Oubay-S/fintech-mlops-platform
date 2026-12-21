@@ -1,0 +1,85 @@
+server:
+  port: 8085
+  shutdown: graceful
+
+spring:
+  application:
+    name: notification-service
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/fintech?currentSchema=notification}
+    username: ${SPRING_DATASOURCE_USERNAME:fintech_user}
+    password: ${SPRING_DATASOURCE_PASSWORD:changeme_postgres}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: notification
+  flyway:
+    enabled: true
+    schemas: notification
+    default-schema: notification
+    baseline-on-migrate: true
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME:guest}
+    password: ${SPRING_RABBITMQ_PASSWORD:guest}
+  mail:
+    host: ${SPRING_MAIL_HOST:localhost}
+    port: ${SPRING_MAIL_PORT:1025}
+    username: ${SPRING_MAIL_USERNAME:}
+    password: ${SPRING_MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${SPRING_MAIL_SMTP_AUTH:false}
+          starttls:
+            enable: ${SPRING_MAIL_SMTP_STARTTLS:false}
+          connectiontimeout: ${SPRING_MAIL_CONNECTION_TIMEOUT_MS:2000}
+          timeout: ${SPRING_MAIL_READ_TIMEOUT_MS:3000}
+          writetimeout: ${SPRING_MAIL_WRITE_TIMEOUT_MS:3000}
+
+app:
+  jwt:
+    jwk-set-uri: ${APP_JWT_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+    issuer: ${APP_JWT_ISSUER:fintech-auth-service}
+    audience: ${APP_JWT_AUDIENCE:fintech-platform}
+  messaging:
+    exchange: fintech.events
+    dlx: fintech.events.dlx
+    dlq-routing-key: notification.events.dead
+    queues:
+      notification-events: notification.events
+      notification-events-dlq: notification.events.dlq
+  mail:
+    enabled: ${APP_MAIL_ENABLED:true}
+    from: ${APP_MAIL_FROM:no-reply@fintech.local}
+  notification:
+    email-retry-ms: ${APP_NOTIFICATION_EMAIL_RETRY_MS:30000}
+    email-max-attempts: ${APP_NOTIFICATION_EMAIL_MAX_ATTEMPTS:5}
+    email-batch-size: ${APP_NOTIFICATION_EMAIL_BATCH_SIZE:50}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+  health:
+    mail:
+      enabled: false
+  metrics:
+    tags:
+      service: ${spring.application.name}
