@@ -1,0 +1,114 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mlflow-seed
+  namespace: data
+  labels:
+    app.kubernetes.io/name: mlflow-seed
+    app.kubernetes.io/component: ml-seed
+    app.kubernetes.io/part-of: fintech-mlops-platform
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mlflow-seed
+        app.kubernetes.io/component: ml-seed
+        app.kubernetes.io/part-of: fintech-mlops-platform
+        app.kubernetes.io/managed-by: kustomize
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mlflow-seed
+          image: ghcr.io/oubay-s/fintech-ml-serving:292e97a04f34526d625cf675f3c8d1a8becd102b
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -eu
+            - -c
+            - |
+              attempt=1
+              until python -c "import urllib.request; urllib.request.urlopen('http://mlflow:5000/health', timeout=3)" >/dev/null 2>&1; do
+                if [ "$attempt" -ge 120 ]; then
+                  echo "ERROR: MLflow not ready after 120 attempts." >&2
+                  exit 1
+                fi
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+
+              python -m ml.pipeline.fetch_model
+              python -m ml.pipeline.populate_mlflow --tracking-uri http://mlflow:5000
+              python -m ml.pipeline.validate_gate --alias candidate --tracking-uri http://mlflow:5000
+              python -m ml.pipeline.promote_model --from-alias candidate --to-alias staging --tracking-uri http://mlflow:5000
+              python -m ml.pipeline.promote_model --from-alias staging --to-alias production --tracking-uri http://mlflow:5000
+          env:
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: MLFLOW_TRACKING_URI
+              valueFrom:
+                configMapKeyRef:
+                  name: data-config
+                  key: MLFLOW_TRACKING_URI
+            - name: MLFLOW_S3_ENDPOINT_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: data-config
+                  key: MLFLOW_S3_ENDPOINT_URL
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: MINIO_ROOT_USER
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: MINIO_ROOT_PASSWORD
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: github-credentials
+                  key: GITHUB_TOKEN
+                  optional: true
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+            seccompProfile:
+              type: RuntimeDefault
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 250m
+              memory: 384Mi
+            limits:
+              cpu: 1000m
+              memory: 768Mi
+          volumeMounts:
+            - name: processed-data
+              mountPath: /app/ml/data/processed
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: processed-data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
