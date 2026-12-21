@@ -1,0 +1,24 @@
+# Build context filter for images built from the repository root (ml-serving).
+# Any directory a Dockerfile COPYs from must stay included here.
+.git
+.github
+.env
+.env.*
+frontend
+services
+k8s
+infra
+scripts
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.venv
+ml/serving/tests
+ml/pipeline/tests
+ml/training/tests
+ml/training/eda
+ml/training/docs
+mlruns
+mlartifacts

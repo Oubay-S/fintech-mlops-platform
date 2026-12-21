@@ -1,0 +1,24 @@
+# Trivy ignore list (YAML v3 format).
+#
+# Only documented, non-exploitable residual findings may be listed here.
+# Every entry MUST have a statement and an expiry date.
+
+vulnerabilities:
+  - id: CVE-2026-47884
+    statement: >-
+      spring-webmvc 6.2.19 (managed by Spring Boot 3.5.16) - XsltView improper
+      path limitation (GHSA-pc63-qcmh-9cmg). Fixed only in Spring Framework
+      7.0.9 (Boot 4.x), outside the plan's Boot 3.5.x target. Not reachable:
+      no XsltView/XmlViewResolver/ViewResolver usage in services/**.
+      Re-evaluate on every Boot 3.5.x bump and drop as soon as a 6.2.x fix ships.
+    expired_at: 2027-01-10
+
+  - id: CVE-2026-47890
+    statement: >-
+      spring-webmvc 6.2.19 (managed by Spring Boot 3.5.16) - SSE stream
+      corruption while rendering fragments (GHSA-j9f9-w8pj-32f8). Fixed only
+      in Spring Framework 7.0.9 (Boot 4.x), outside the plan's Boot 3.5.x
+      target. Not reachable: no SseEmitter/text/event-stream/ServerSentEvent
+      usage in services/** (JSON @RestController APIs only).
+      Re-evaluate on every Boot 3.5.x bump and drop as soon as a 6.2.x fix ships.
+    expired_at: 2027-01-10
