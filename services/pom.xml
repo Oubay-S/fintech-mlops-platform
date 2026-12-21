@@ -25,6 +25,8 @@
         <module>customer-service</module>
         <module>transaction-service</module>
         <module>risk-service</module>
+        <module>notification-service</module>
+        <module>audit-service</module>
     </modules>
 
     <properties>
