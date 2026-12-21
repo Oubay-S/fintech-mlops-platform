@@ -28,6 +28,14 @@ set -eu
 
 export PGHOST PGPORT PGUSER PGDATABASE
 
+# The isolated MLflow metadata database is created as `mlflow`. Sharing that
+# name with the application database would make the later REVOKE/GRANT block
+# remove the application roles' access.
+if [ "$PGDATABASE" = "mlflow" ]; then
+  echo "ERROR: POSTGRES_DB/PGDATABASE must differ from the isolated MLflow database 'mlflow'." >&2
+  exit 1
+fi
+
 psql --no-psqlrc --set=ON_ERROR_STOP=1 \
   --set=app_db="$PGDATABASE" \
   --set=auth_pwd="$AUTH_DB_PASSWORD" \
@@ -100,53 +108,58 @@ END $$;
 -- ---------------------------------------------------------------------------
 -- 2. Six isolated schemas, each owned by its own service role
 -- ---------------------------------------------------------------------------
-CREATE SCHEMA IF NOT EXISTS auth AUTHORIZATION auth_user;
-ALTER SCHEMA auth OWNER TO auth_user;
-REVOKE ALL ON SCHEMA auth FROM PUBLIC;
-GRANT ALL ON SCHEMA auth TO auth_user;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA auth TO auth_user;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA auth TO auth_user;
-GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA auth TO auth_user;
+-- Reset ACLs on reused volumes too: revoke schema/table/sequence/function
+-- privileges granted to the other managed roles before granting the owner.
+DO $$
+DECLARE
+  mapping record;
+  other_role text;
+  managed_roles text[] := ARRAY[
+    'auth_user', 'customer_user', 'transaction_user', 'risk_user',
+    'notification_user', 'audit_user', 'mlflow_user'
+  ];
+BEGIN
+  FOR mapping IN
+    SELECT * FROM (VALUES
+      ('auth', 'auth_user'),
+      ('customer', 'customer_user'),
+      ('transaction', 'transaction_user'),
+      ('risk', 'risk_user'),
+      ('notification', 'notification_user'),
+      ('audit', 'audit_user')
+    ) AS t(schema_name, role_name)
+  LOOP
+    EXECUTE format('CREATE SCHEMA IF NOT EXISTS %I AUTHORIZATION %I',
+      mapping.schema_name, mapping.role_name);
+    EXECUTE format('ALTER SCHEMA %I OWNER TO %I',
+      mapping.schema_name, mapping.role_name);
+    EXECUTE format('REVOKE ALL ON SCHEMA %I FROM PUBLIC',
+      mapping.schema_name);
 
-CREATE SCHEMA IF NOT EXISTS customer AUTHORIZATION customer_user;
-ALTER SCHEMA customer OWNER TO customer_user;
-REVOKE ALL ON SCHEMA customer FROM PUBLIC;
-GRANT ALL ON SCHEMA customer TO customer_user;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA customer TO customer_user;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA customer TO customer_user;
-GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA customer TO customer_user;
+    FOREACH other_role IN ARRAY managed_roles
+    LOOP
+      IF other_role <> mapping.role_name THEN
+        EXECUTE format('REVOKE ALL ON SCHEMA %I FROM %I',
+          mapping.schema_name, other_role);
+        EXECUTE format('REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA %I FROM %I',
+          mapping.schema_name, other_role);
+        EXECUTE format('REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA %I FROM %I',
+          mapping.schema_name, other_role);
+        EXECUTE format('REVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA %I FROM %I',
+          mapping.schema_name, other_role);
+      END IF;
+    END LOOP;
 
-CREATE SCHEMA IF NOT EXISTS transaction AUTHORIZATION transaction_user;
-ALTER SCHEMA transaction OWNER TO transaction_user;
-REVOKE ALL ON SCHEMA transaction FROM PUBLIC;
-GRANT ALL ON SCHEMA transaction TO transaction_user;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA transaction TO transaction_user;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA transaction TO transaction_user;
-GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA transaction TO transaction_user;
-
-CREATE SCHEMA IF NOT EXISTS risk AUTHORIZATION risk_user;
-ALTER SCHEMA risk OWNER TO risk_user;
-REVOKE ALL ON SCHEMA risk FROM PUBLIC;
-GRANT ALL ON SCHEMA risk TO risk_user;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA risk TO risk_user;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA risk TO risk_user;
-GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA risk TO risk_user;
-
-CREATE SCHEMA IF NOT EXISTS notification AUTHORIZATION notification_user;
-ALTER SCHEMA notification OWNER TO notification_user;
-REVOKE ALL ON SCHEMA notification FROM PUBLIC;
-GRANT ALL ON SCHEMA notification TO notification_user;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA notification TO notification_user;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA notification TO notification_user;
-GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA notification TO notification_user;
-
-CREATE SCHEMA IF NOT EXISTS audit AUTHORIZATION audit_user;
-ALTER SCHEMA audit OWNER TO audit_user;
-REVOKE ALL ON SCHEMA audit FROM PUBLIC;
-GRANT ALL ON SCHEMA audit TO audit_user;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA audit TO audit_user;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA audit TO audit_user;
-GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA audit TO audit_user;
+    EXECUTE format('GRANT ALL ON SCHEMA %I TO %I',
+      mapping.schema_name, mapping.role_name);
+    EXECUTE format('GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA %I TO %I',
+      mapping.schema_name, mapping.role_name);
+    EXECUTE format('GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA %I TO %I',
+      mapping.schema_name, mapping.role_name);
+    EXECUTE format('GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA %I TO %I',
+      mapping.schema_name, mapping.role_name);
+  END LOOP;
+END $$;
 
 -- Reassign pre-existing tables/views/sequences (e.g. objects created on an
 -- older local volume before per-schema roles existed) so Flyway migrations

@@ -19,7 +19,7 @@ This guide explains how to start, verify, and stop the lightweight local stack:
    cp .env.example .env
    ```
    *(Adjust dummy passwords in `.env` if desired; `.env` is ignored by Git and never committed.)*
-   If you have an older `.env`, refresh it from `.env.example` so it contains the per-schema DB passwords (`*_DB_PASSWORD`), `MLFLOW_DB_PASSWORD`, `POSTGRES_PORT=5433`, `APP_SERVICE_CLIENT_*_SECRET` and `INTERNAL_API_KEY`. Role names (`auth_user`, …, `mlflow_user`) and the MLflow database name (`mlflow`) are fixed by the bootstrap script; only passwords are configurable. Blank new variables fall back to the dummy defaults in `docker-compose.yml`; explicitly check `POSTGRES_PORT=5433`.
+   If you have an older `.env`, refresh it from `.env.example` so it contains the per-schema DB passwords (`*_DB_PASSWORD`), `MLFLOW_DB_PASSWORD`, `POSTGRES_PORT=5433`, `APP_SERVICE_CLIENT_*_SECRET` and `INTERNAL_API_KEY`. Role names (`auth_user`, …, `mlflow_user`) and the MLflow database name (`mlflow`) are fixed by the bootstrap script; only passwords are configurable. `POSTGRES_DB` must differ from `mlflow` (the isolated MLflow database). Blank new variables fall back to the dummy defaults in `docker-compose.yml`; explicitly check `POSTGRES_PORT=5433`.
 
 ---
 
