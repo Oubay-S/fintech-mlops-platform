@@ -1,0 +1,26 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:audit_db;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;INIT=CREATE SCHEMA IF NOT EXISTS audit
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    properties:
+      hibernate:
+        default_schema: audit
+  flyway:
+    enabled: false
+  rabbitmq:
+    listener:
+      simple:
+        auto-startup: false
+
+app:
+  jwt:
+    issuer: fintech-auth-test
+    audience: fintech-platform-test
+  outbox:
+    poller:
+      fixed-delay-ms: 600000

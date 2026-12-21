@@ -1,0 +1,61 @@
+server:
+  port: 8086
+  shutdown: graceful
+
+spring:
+  application:
+    name: audit-service
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/fintech?currentSchema=audit}
+    username: ${SPRING_DATASOURCE_USERNAME:fintech_user}
+    password: ${SPRING_DATASOURCE_PASSWORD:changeme_postgres}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: audit
+  flyway:
+    enabled: true
+    schemas: audit
+    default-schema: audit
+    baseline-on-migrate: true
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME:guest}
+    password: ${SPRING_RABBITMQ_PASSWORD:guest}
+
+app:
+  jwt:
+    jwk-set-uri: ${APP_JWT_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+    issuer: ${APP_JWT_ISSUER:fintech-auth-service}
+    audience: ${APP_JWT_AUDIENCE:fintech-platform}
+  messaging:
+    exchange: fintech.events
+    dlx: fintech.events.dlx
+    dlq-routing-key: audit.events.dead
+    queues:
+      audit-events: audit.events
+      audit-events-dlq: audit.events.dlq
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+  metrics:
+    tags:
+      service: ${spring.application.name}
