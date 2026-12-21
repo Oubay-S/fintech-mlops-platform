@@ -397,6 +397,9 @@ $postgresDb = Get-ConfigValue -Name 'POSTGRES_DB' -Default 'fintech'
 if ($postgresDb -eq 'mlflow') {
     throw "POSTGRES_DB must differ from the isolated MLflow database name 'mlflow'."
 }
+if ($postgresDb -ne 'fintech') {
+    Write-Warning "POSTGRES_DB is '$postgresDb' in the environment file, but the ConfigMap data-config (k8s/base/data/configmap.yaml) keeps 'fintech' for the PostgreSQL StatefulSet. Update data-config if another database name is intended."
+}
 
 if (-not $DryRun) {
     $kubectlCommand = Get-Command kubectl -ErrorAction SilentlyContinue
@@ -471,6 +474,8 @@ try {
         APP_SERVICE_CLIENT_RISK_SERVICE_SECRET            = Get-ConfigValue -Name 'APP_SERVICE_CLIENT_RISK_SERVICE_SECRET' -Default 'changeme_risk_service_secret'
         RABBITMQ_USER                                     = Get-ConfigValue -Name 'RABBITMQ_USER' -Default 'guest'
         RABBITMQ_PASSWORD                                 = Get-ConfigValue -Name 'RABBITMQ_PASSWORD' -Default 'guest'
+        AWS_ACCESS_KEY_ID                                 = Get-ConfigValue -Name 'AWS_ACCESS_KEY_ID' -Default (Get-ConfigValue -Name 'MINIO_ROOT_USER' -Default 'minioadmin')
+        AWS_SECRET_ACCESS_KEY                             = Get-ConfigValue -Name 'AWS_SECRET_ACCESS_KEY' -Default (Get-ConfigValue -Name 'MINIO_ROOT_PASSWORD' -Default 'changeme_minio')
     }
 
     $platformJwtSecret = [ordered]@{

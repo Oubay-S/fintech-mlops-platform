@@ -98,7 +98,7 @@ if ($StartMinikube) {
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & minikube start --cpus $Cpus --memory "${MemoryMb}mb"
+        & minikube start --cpus $Cpus --memory "${MemoryMb}mb" --addons=ingress,metrics-server
         $minikubeExitCode = $LASTEXITCODE
     }
     finally {

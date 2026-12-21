@@ -149,7 +149,7 @@ spec:
             - name: rabbitmq-data
               mountPath: /var/lib/rabbitmq
             - name: rabbitmq-etc
-              mountPath: /etc/rabbitmq
+              mountPath: /etc/rabbitmq/conf.d
             - name: rabbitmq-logs
               mountPath: /var/log/rabbitmq
             - name: tmp
