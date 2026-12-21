@@ -1,3 +1,17 @@
+# ==============================================================================
+# FinTech MLOps Platform - Local Docker Compose stack
+# ==============================================================================
+# Default `docker compose up -d` starts the lightweight infrastructure only
+# (< 1.4 GB RAM baseline). The application profile adds the Spring Boot
+# services and the FastAPI ML Serving service:
+#
+#   docker compose --profile app up -d --build
+#
+# Keep the PostgreSQL image pinned to postgres:15-alpine locally (D1);
+# the target Kubernetes platform runs postgres:16-alpine.
+# Inside the Compose network every service always talks to postgres:5432,
+# rabbitmq:5672, minio:9000 and mlflow:5000; only host-published ports differ.
+# ==============================================================================
 services:
   postgres:
     image: postgres:15-alpine
@@ -10,7 +24,6 @@ services:
       - "${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./infra/docker/postgres/init-schemas.sql:/docker-entrypoint-initdb.d/init-schemas.sql:ro
     deploy:
       resources:
         limits:
@@ -21,6 +34,38 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+
+  # One-shot idempotent bootstrap: 6 schemas + 6 per-schema LOGIN roles
+  # (one DB user per schema, no cross-schema access) and the isolated MLflow
+  # metadata database/role. Runs on EVERY `docker compose up`, including
+  # pre-existing local volumes, then exits 0.
+  postgres-init:
+    image: postgres:15-alpine
+    container_name: fintech-postgres-init
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: ${POSTGRES_USER:-fintech_user}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-changeme_postgres}
+      PGDATABASE: ${POSTGRES_DB:-fintech}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:-changeme_auth}
+      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD:-changeme_customer}
+      TRANSACTION_DB_PASSWORD: ${TRANSACTION_DB_PASSWORD:-changeme_transaction}
+      RISK_DB_PASSWORD: ${RISK_DB_PASSWORD:-changeme_risk}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-changeme_notification}
+      AUDIT_DB_PASSWORD: ${AUDIT_DB_PASSWORD:-changeme_audit}
+      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:-changeme_mlflow}
+    volumes:
+      - ./infra/docker/postgres/init-schemas.sh:/scripts/init-schemas.sh:ro
+    entrypoint: ["/bin/sh", "/scripts/init-schemas.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    restart: "no"
 
   minio:
     image: pgsty/silo:latest
@@ -48,6 +93,10 @@ services:
   create-buckets:
     image: pgsty/mc:latest
     container_name: fintech-minio-init
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-changeme_minio}
+      MINIO_BUCKET: ${MINIO_BUCKET:-mlflow-artifacts}
     depends_on:
       minio:
         condition: service_healthy
@@ -66,21 +115,17 @@ services:
     build: ./infra/docker/mlflow
     image: fintech-mlflow:v2.16.2
     container_name: fintech-mlflow
-    command: >
-      mlflow server
-      --host 0.0.0.0
-      --port 5000
-      --backend-store-uri postgresql://${POSTGRES_USER:-fintech_user}:${POSTGRES_PASSWORD:-changeme_postgres}@postgres:5432/${POSTGRES_DB:-fintech}
-      --default-artifact-root s3://${MINIO_BUCKET:-mlflow-artifacts}/
     environment:
+      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:-changeme_mlflow}
+      MINIO_BUCKET: ${MINIO_BUCKET:-mlflow-artifacts}
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-changeme_minio}
     ports:
       - "5000:5000"
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres-init:
+        condition: service_completed_successfully
       minio:
         condition: service_healthy
       create-buckets:
@@ -133,6 +178,280 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
+    restart: unless-stopped
+
+  # ============================================================================
+  # Application profile (`--profile app`)
+  # ============================================================================
+  # api-gateway (:8080), notification-service (:8085), audit-service (:8086)
+  # and frontend (:3000) are added once Role 1/Role 2 deliver their Dockerfiles
+  # and application code (issues #1, #6, #55). Until then this profile exposes
+  # the four delivered Spring services and ml-serving directly on their ports.
+
+  auth-service:
+    profiles: ["app"]
+    build:
+      context: ./services
+      dockerfile: ../infra/docker/services/Dockerfile
+      args:
+        SERVICE: auth-service
+        SERVICE_PORT: 8081
+    image: fintech-auth-service:latest
+    container_name: fintech-auth-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-fintech}?currentSchema=auth
+      SPRING_DATASOURCE_USERNAME: auth_user
+      SPRING_DATASOURCE_PASSWORD: ${AUTH_DB_PASSWORD:-changeme_auth}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-guest}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      APP_OUTBOX_PUBLISHER: rabbitmq
+      SERVER_SHUTDOWN: graceful
+      SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 30s
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE: livenessState
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db
+      # Local HTTP dev default; set APP_SECURITY_COOKIE_SECURE=true behind TLS.
+      APP_SECURITY_COOKIE_SECURE: ${APP_SECURITY_COOKIE_SECURE:-false}
+      # Leave blank for an ephemeral local RSA keypair; provide raw PEMs to
+      # keep the same JWKS across restarts.
+      APP_JWT_PRIVATE_KEY_PEM: ${APP_JWT_PRIVATE_KEY_PEM:-}
+      APP_JWT_PUBLIC_KEY_PEM: ${APP_JWT_PUBLIC_KEY_PEM:-}
+      # M2M client secrets seeded into auth.service_clients (must match the
+      # values given to transaction-service and risk-service below).
+      APP_SERVICE_CLIENT_TRANSACTION_SERVICE_SECRET: ${APP_SERVICE_CLIENT_TRANSACTION_SERVICE_SECRET:-changeme_transaction_service_secret}
+      APP_SERVICE_CLIENT_RISK_SERVICE_SECRET: ${APP_SERVICE_CLIENT_RISK_SERVICE_SECRET:-changeme_risk_service_secret}
+    ports:
+      - "${AUTH_PORT:-8081}:8081"
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  customer-service:
+    profiles: ["app"]
+    build:
+      context: ./services
+      dockerfile: ../infra/docker/services/Dockerfile
+      args:
+        SERVICE: customer-service
+        SERVICE_PORT: 8082
+    image: fintech-customer-service:latest
+    container_name: fintech-customer-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-fintech}?currentSchema=customer
+      SPRING_DATASOURCE_USERNAME: customer_user
+      SPRING_DATASOURCE_PASSWORD: ${CUSTOMER_DB_PASSWORD:-changeme_customer}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-guest}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      APP_OUTBOX_PUBLISHER: rabbitmq
+      SERVER_SHUTDOWN: graceful
+      SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 30s
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE: livenessState
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db
+      APP_JWT_JWK_SET_URI: http://auth-service:8081/.well-known/jwks.json
+      APP_JWT_ISSUER: fintech-auth-service
+      APP_JWT_AUDIENCE: fintech-platform
+    ports:
+      - "${CUSTOMER_PORT:-8082}:8082"
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8082/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  transaction-service:
+    profiles: ["app"]
+    build:
+      context: ./services
+      dockerfile: ../infra/docker/services/Dockerfile
+      args:
+        SERVICE: transaction-service
+        SERVICE_PORT: 8083
+    image: fintech-transaction-service:latest
+    container_name: fintech-transaction-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-fintech}?currentSchema=transaction
+      SPRING_DATASOURCE_USERNAME: transaction_user
+      SPRING_DATASOURCE_PASSWORD: ${TRANSACTION_DB_PASSWORD:-changeme_transaction}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-guest}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      APP_OUTBOX_PUBLISHER: rabbitmq
+      SERVER_SHUTDOWN: graceful
+      SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 30s
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE: livenessState
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db
+      APP_JWT_JWK_SET_URI: http://auth-service:8081/.well-known/jwks.json
+      APP_JWT_ISSUER: fintech-auth-service
+      APP_JWT_AUDIENCE: fintech-platform
+      APP_RISK_URL: http://risk-service:8084
+      APP_SECURITY_SERVICE_TOKEN_ENABLED: "true"
+      APP_SERVICE_TOKEN_AUTH_URL: http://auth-service:8081/internal/auth/service-token
+      APP_SERVICE_TOKEN_CLIENT_ID: transaction-service
+      APP_SERVICE_TOKEN_CLIENT_SECRET: ${APP_SERVICE_CLIENT_TRANSACTION_SERVICE_SECRET:-changeme_transaction_service_secret}
+    ports:
+      - "${TRANSACTION_PORT:-8083}:8083"
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 640M
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8083/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  risk-service:
+    profiles: ["app"]
+    build:
+      context: ./services
+      dockerfile: ../infra/docker/services/Dockerfile
+      args:
+        SERVICE: risk-service
+        SERVICE_PORT: 8084
+    image: fintech-risk-service:latest
+    container_name: fintech-risk-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-fintech}?currentSchema=risk
+      SPRING_DATASOURCE_USERNAME: risk_user
+      SPRING_DATASOURCE_PASSWORD: ${RISK_DB_PASSWORD:-changeme_risk}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-guest}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      APP_OUTBOX_PUBLISHER: rabbitmq
+      SERVER_SHUTDOWN: graceful
+      SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 30s
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE: livenessState
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db
+      APP_JWT_JWK_SET_URI: http://auth-service:8081/.well-known/jwks.json
+      APP_JWT_ISSUER: fintech-auth-service
+      APP_JWT_AUDIENCE: fintech-platform
+      APP_CUSTOMER_URL: http://customer-service:8082
+      APP_TRANSACTION_URL: http://transaction-service:8083
+      APP_SECURITY_SERVICE_TOKEN_ENABLED: "true"
+      APP_SERVICE_TOKEN_AUTH_URL: http://auth-service:8081/internal/auth/service-token
+      APP_SERVICE_TOKEN_CLIENT_ID: risk-service
+      APP_SERVICE_TOKEN_CLIENT_SECRET: ${APP_SERVICE_CLIENT_RISK_SERVICE_SECRET:-changeme_risk_service_secret}
+      ML_SERVING_URL: http://ml-serving:8000
+      ML_INTERNAL_API_KEY: ${INTERNAL_API_KEY:-changeme_ml_internal_key}
+    ports:
+      - "${RISK_PORT:-8084}:8084"
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      ml-serving:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 640M
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8084/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  ml-serving:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: ml/serving/Dockerfile
+    image: fintech-ml-serving:latest
+    container_name: fintech-ml-serving
+    environment:
+      PORT: "8000"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-${MINIO_ROOT_USER:-minioadmin}}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-${MINIO_ROOT_PASSWORD:-changeme_minio}}
+      MODEL_NAME: ${MODEL_NAME:-fraud-detector}
+      MODEL_ALIAS: ${MODEL_ALIAS:-production}
+      STARTUP_LOAD_ENABLED: "true"
+      LOADER_INITIAL_BACKOFF_SECONDS: ${LOADER_INITIAL_BACKOFF_SECONDS:-2.0}
+      LOADER_MAX_BACKOFF_SECONDS: ${LOADER_MAX_BACKOFF_SECONDS:-30.0}
+      LOADER_MAX_ATTEMPTS: ${LOADER_MAX_ATTEMPTS:-0}
+      VIZ_DATA_DIR: /app/ml/visualization/data
+      VIZ_MAX_POINTS: ${VIZ_MAX_POINTS:-2000}
+      # Shared with risk-service ML_INTERNAL_API_KEY (X-Internal-Api-Key).
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-changeme_ml_internal_key}
+    volumes:
+      # ml/serving/Dockerfile does not COPY ml/visualization/data yet (issue #61).
+      - ./ml/visualization/data:/app/ml/visualization/data:ro
+    ports:
+      - "${FASTAPI_PORT:-8000}:8000"
+    depends_on:
+      minio:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 640M
+    healthcheck:
+      # Liveness only: /health/ready stays 503 until the @production model is
+      # loaded from MLflow (seed via docs/devops-handoff-phase1.md section 4);
+      # the container remains healthy while the background loader retries.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    stop_grace_period: 20s
     restart: unless-stopped
 
 volumes:

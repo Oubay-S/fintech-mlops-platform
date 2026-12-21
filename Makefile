@@ -1,20 +1,24 @@
 # Makefile — FinTech MLOps Platform (Local Development)
-# Usage: make up | make down | make logs | make ps
+# Usage: make up | make up-app | make down | make logs | make ps
 
-.PHONY: up down logs ps
+.PHONY: up up-app down logs ps
 
-## Start local development stack (Postgres, MinIO, MLflow)
+## Start the lightweight local infrastructure only (Postgres, MinIO, MLflow, RabbitMQ, Mailpit)
 up:
 	docker compose up -d
 
-## Stop local development stack
+## Build and start infrastructure + application services (`app` profile)
+up-app:
+	docker compose --profile app up -d --build
+
+## Stop the stack (including any `app` profile services)
 down:
-	docker compose down
+	docker compose --profile app down
 
-## Follow logs in real time
+## Follow logs in real time (including any `app` profile services)
 logs:
-	docker compose logs -f
+	docker compose --profile app logs -f
 
-## Check container status
+## Check container status (including any `app` profile services)
 ps:
-	docker compose ps
+	docker compose --profile app ps
