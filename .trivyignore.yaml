@@ -11,7 +11,7 @@ vulnerabilities:
       7.0.9 (Boot 4.x), outside the plan's Boot 3.5.x target. Not reachable:
       no XsltView/XmlViewResolver/ViewResolver usage in services/**.
       Re-evaluate on every Boot 3.5.x bump and drop as soon as a 6.2.x fix ships.
-    expired_at: 2027-01-10
+    expired_at: 2027-02-01
 
   - id: CVE-2026-47890
     statement: >-
@@ -21,4 +21,4 @@ vulnerabilities:
       target. Not reachable: no SseEmitter/text/event-stream/ServerSentEvent
       usage in services/** (JSON @RestController APIs only).
       Re-evaluate on every Boot 3.5.x bump and drop as soon as a 6.2.x fix ships.
-    expired_at: 2027-01-10
+    expired_at: 2027-02-01

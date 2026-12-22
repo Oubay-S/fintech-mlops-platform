@@ -24,9 +24,62 @@ WORKDIR /build
 # `-am` builds platform-starter as a dependency of the target service.
 COPY . .
 
-# BuildKit cache mount keeps ~/.m2 across builds without shipping it in layers.
-RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -pl "${SERVICE}" -am package -DskipTests
+# Maven settings: query Google's official Maven Central mirror first, then fall
+# back to repo.maven.apache.org automatically for artifacts not yet mirrored.
+# Using repositories/pluginRepositories (not a central mirrorOf) keeps fallback.
+RUN cat > /tmp/maven-settings.xml <<'EOF'
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+  <profiles>
+    <profile>
+      <id>google-maven-central-first</id>
+      <activation>
+        <activeByDefault>true</activeByDefault>
+      </activation>
+      <repositories>
+        <repository>
+          <id>google-maven-central</id>
+          <name>Google Maven Central mirror</name>
+          <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+        <repository>
+          <id>central</id>
+          <name>Maven Central fallback</name>
+          <url>https://repo.maven.apache.org/maven2</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+      </repositories>
+      <pluginRepositories>
+        <pluginRepository>
+          <id>google-maven-central</id>
+          <name>Google Maven Central mirror</name>
+          <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </pluginRepository>
+        <pluginRepository>
+          <id>central</id>
+          <name>Maven Central fallback</name>
+          <url>https://repo.maven.apache.org/maven2</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </pluginRepository>
+      </pluginRepositories>
+    </profile>
+  </profiles>
+</settings>
+EOF
+
+# BuildKit cache mount shared across services keeps ~/.m2 out of image layers.
+RUN --mount=type=cache,id=fintech-services-m2,target=/root/.m2,sharing=locked \
+    mvn -B -ntp -s /tmp/maven-settings.xml \
+      -Daether.connector.http.retryHandler.count=5 \
+      -Dmaven.wagon.http.retryHandler.count=5 \
+      -pl "${SERVICE}" -am package -DskipTests
 
 # ------------------------------------------------------------------------------
 FROM eclipse-temurin:21-jre-alpine AS runtime
