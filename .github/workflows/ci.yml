@@ -190,6 +190,22 @@ jobs:
             build-args: |
               SERVICE=risk-service
               SERVICE_PORT=8084
+          - service: notification-service
+            port: 8085
+            context: services
+            file: infra/docker/services/Dockerfile
+            trivy-exit-code: 1
+            build-args: |
+              SERVICE=notification-service
+              SERVICE_PORT=8085
+          - service: audit-service
+            port: 8086
+            context: services
+            file: infra/docker/services/Dockerfile
+            trivy-exit-code: 1
+            build-args: |
+              SERVICE=audit-service
+              SERVICE_PORT=8086
           - service: ml-serving
             port: 8000
             context: .
@@ -302,6 +318,20 @@ jobs:
             build-args: |
               SERVICE=risk-service
               SERVICE_PORT=8084
+          - service: notification-service
+            port: 8085
+            context: services
+            file: infra/docker/services/Dockerfile
+            build-args: |
+              SERVICE=notification-service
+              SERVICE_PORT=8085
+          - service: audit-service
+            port: 8086
+            context: services
+            file: infra/docker/services/Dockerfile
+            build-args: |
+              SERVICE=audit-service
+              SERVICE_PORT=8086
           - service: ml-serving
             port: 8000
             context: .
@@ -543,6 +573,9 @@ jobs:
           docker compose config --quiet
           echo "✓ docker-compose.yml configuration is syntactically valid"
           docker compose config --services
+
+      - name: Validate Docker Compose app profile
+        run: docker compose --profile app --env-file .env.example config --quiet
 
   # ==========================================
   # 8. Trivy Security Vulnerability Scan

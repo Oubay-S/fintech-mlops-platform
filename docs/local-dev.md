@@ -3,11 +3,11 @@
 This guide explains how to start, verify, and stop the lightweight local stack:
 
 - **Default (`docker compose up -d`) — infrastructure only:** **PostgreSQL**, **MinIO (S3 object store)**, the **MLflow Tracking Server**, **RabbitMQ**, and **Mailpit**, consuming **under 1.4 GB of RAM**.
-- **Optional `app` profile (`docker compose --profile app up -d --build`):** adds the delivered application services (`auth-service`, `customer-service`, `transaction-service`, `risk-service`, `ml-serving`).
+- **Optional `app` profile (`docker compose --profile app up -d --build`):** adds the delivered application services (`auth-service`, `customer-service`, `transaction-service`, `risk-service`, `notification-service`, `audit-service`, `ml-serving`).
 
 > **PostgreSQL image versions (D1):** local Compose pins `postgres:15-alpine`. The Kubernetes target runs `postgres:16-alpine`. Host port is **5433**; inside the Compose/Kubernetes network PostgreSQL is always `postgres:5432`.
 
-> **Architecture boundary:** `api-gateway` (:8080), `notification-service` (:8085), `audit-service` (:8086) and `frontend/` (:3000) are not implemented yet (issues #1, #6 and Role 2 PR #55). Until they land, the `app` profile exposes the four Spring Boot services and ML Serving directly on their ports. The public `/api/v1/**` path will be preserved by the gateway without rewriting.
+> **Architecture boundary:** `api-gateway` (:8080) and `frontend/` (:3000) are not implemented yet (issue #1 and Role 2 PR #55). Until they land, the `app` profile exposes the six Spring Boot services and ML Serving directly on their ports. The public `/api/v1/**` path will be preserved by the gateway without rewriting.
 
 ---
 
@@ -62,12 +62,15 @@ The `app` profile adds:
 | `customer-service` | `8082` (`CUSTOMER_PORT`) | `customer_user` / `customer` | `GET /actuator/health/readiness` |
 | `transaction-service` | `8083` (`TRANSACTION_PORT`) | `transaction_user` / `transaction` | `GET /actuator/health/readiness` |
 | `risk-service` | `8084` (`RISK_PORT`) | `risk_user` / `risk` | `GET /actuator/health/readiness` |
+| `notification-service` | `8085` (`NOTIFICATION_PORT`) | `notification_user` / `notification` | `GET /actuator/health/readiness` |
+| `audit-service` | `8086` (`AUDIT_PORT`) | `audit_user` / `audit` | `GET /actuator/health/readiness` |
 | `ml-serving` | `8000` (`FASTAPI_PORT`) | MLflow registry in DB `mlflow` | `GET /health/live`, `GET /health/ready` |
 
 Wiring details:
-- Inside the Compose network every service talks to `postgres:5432`, `rabbitmq:5672`, `minio:9000`, `mlflow:5000`, `auth-service:8081`, `customer-service:8082`, `transaction-service:8083`, `risk-service:8084` and `ml-serving:8000`.
+- Inside the Compose network every service talks to `postgres:5432`, `rabbitmq:5672`, `minio:9000`, `mlflow:5000`, `mailpit:1025`, `auth-service:8081`, `customer-service:8082`, `transaction-service:8083`, `risk-service:8084`, `notification-service:8085`, `audit-service:8086` and `ml-serving:8000`.
 - Spring services use their dedicated schema role. Flyway runs as that role and owns its schema migrations.
-- `customer-service`, `transaction-service` and `risk-service` validate JWTs against `http://auth-service:8081/.well-known/jwks.json`.
+- `customer-service`, `transaction-service`, `risk-service`, `notification-service` and `audit-service` validate JWTs against `http://auth-service:8081/.well-known/jwks.json`.
+- `notification-service` sends emails through Mailpit (`SPRING_MAIL_HOST=mailpit`, port `1025`); Mailpit stays off the critical startup path (`service_started`).
 - `transaction-service` and `risk-service` enable M2M `SERVICE` tokens (`APP_SECURITY_SERVICE_TOKEN_ENABLED=true`) using the client secrets shared with `auth-service` (`APP_SERVICE_CLIENT_TRANSACTION_SERVICE_SECRET`, `APP_SERVICE_CLIENT_RISK_SERVICE_SECRET`).
 - Local dev uses `APP_SECURITY_COOKIE_SECURE=false` (plain HTTP). Set it to `true` behind TLS.
 - If `APP_JWT_PRIVATE_KEY_PEM` / `APP_JWT_PUBLIC_KEY_PEM` are blank, `auth-service` generates an ephemeral RSA keypair on every start (tokens must be re-issued after a restart).

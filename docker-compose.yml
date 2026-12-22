@@ -183,10 +183,10 @@ services:
   # ============================================================================
   # Application profile (`--profile app`)
   # ============================================================================
-  # api-gateway (:8080), notification-service (:8085), audit-service (:8086)
-  # and frontend (:3000) are added once Role 1/Role 2 deliver their Dockerfiles
-  # and application code (issues #1, #6, #55). Until then this profile exposes
-  # the four delivered Spring services and ml-serving directly on their ports.
+  # api-gateway (:8080) and frontend (:3000) are added once Role 1/Role 2
+  # deliver their Dockerfiles and application code (issues #1, #55). Until then
+  # this profile exposes the six delivered Spring services and ml-serving
+  # directly on their ports.
 
   auth-service:
     profiles: ["app"]
@@ -397,6 +397,108 @@ services:
           memory: 640M
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8084/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  notification-service:
+    profiles: ["app"]
+    build:
+      context: ./services
+      dockerfile: ../infra/docker/services/Dockerfile
+      args:
+        SERVICE: notification-service
+        SERVICE_PORT: 8085
+    image: fintech-notification-service:latest
+    container_name: fintech-notification-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-fintech}?currentSchema=notification
+      SPRING_DATASOURCE_USERNAME: notification_user
+      SPRING_DATASOURCE_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-changeme_notification}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-guest}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      SPRING_MAIL_HOST: mailpit
+      SPRING_MAIL_PORT: "1025"
+      APP_OUTBOX_PUBLISHER: rabbitmq
+      SERVER_SHUTDOWN: graceful
+      SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 30s
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE: livenessState
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db
+      APP_JWT_JWK_SET_URI: http://auth-service:8081/.well-known/jwks.json
+      APP_JWT_ISSUER: fintech-auth-service
+      APP_JWT_AUDIENCE: fintech-platform
+    ports:
+      - "${NOTIFICATION_PORT:-8085}:8085"
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+      auth-service:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8085/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  audit-service:
+    profiles: ["app"]
+    build:
+      context: ./services
+      dockerfile: ../infra/docker/services/Dockerfile
+      args:
+        SERVICE: audit-service
+        SERVICE_PORT: 8086
+    image: fintech-audit-service:latest
+    container_name: fintech-audit-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-fintech}?currentSchema=audit
+      SPRING_DATASOURCE_USERNAME: audit_user
+      SPRING_DATASOURCE_PASSWORD: ${AUDIT_DB_PASSWORD:-changeme_audit}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-guest}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      APP_OUTBOX_PUBLISHER: rabbitmq
+      SERVER_SHUTDOWN: graceful
+      SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 30s
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE: livenessState
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db
+      APP_JWT_JWK_SET_URI: http://auth-service:8081/.well-known/jwks.json
+      APP_JWT_ISSUER: fintech-auth-service
+      APP_JWT_AUDIENCE: fintech-platform
+    ports:
+      - "${AUDIT_PORT:-8086}:8086"
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8086/actuator/health/readiness || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 10
