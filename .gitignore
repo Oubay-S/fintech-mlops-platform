@@ -68,6 +68,8 @@ Thumbs.db
 data/
 !k8s/data/
 !k8s/data/.gitkeep
+# Kubernetes data-layer manifests live under k8s/base/data/ (not datasets)
+!k8s/base/data/
 # Role 4 visualization exports consumed by ML Serving GET /viz/{method}
 !ml/visualization/data/
 !ml/visualization/data/*.json
