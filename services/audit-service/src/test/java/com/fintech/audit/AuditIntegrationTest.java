@@ -190,4 +190,37 @@ class AuditIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.valid").value(false));
     }
+
+    @Test
+    @DisplayName("Malformed UUID/timestamp on /internal/events and invalid sort field on /audit return 400")
+    void testValidationErrorsReturn400() throws Exception {
+        String badUuidEnvelope = objectMapper.writeValueAsString(Map.of(
+                "eventId", "not-a-uuid",
+                "type", "transaction.transfer.completed"
+        ));
+        mockMvc.perform(post("/internal/events")
+                        .with(jwt().jwt(j -> j.subject("transaction-service").claim("roles", List.of("SERVICE")))
+                                .authorities(new SimpleGrantedAuthority("ROLE_SERVICE")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(badUuidEnvelope))
+                .andExpect(status().isBadRequest());
+
+        String badTimestampEnvelope = objectMapper.writeValueAsString(Map.of(
+                "eventId", UUID.randomUUID().toString(),
+                "type", "transaction.transfer.completed",
+                "occurredAt", "not-a-timestamp"
+        ));
+        mockMvc.perform(post("/internal/events")
+                        .with(jwt().jwt(j -> j.subject("transaction-service").claim("roles", List.of("SERVICE")))
+                                .authorities(new SimpleGrantedAuthority("ROLE_SERVICE")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(badTimestampEnvelope))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/audit")
+                        .param("sort", "nonExistentField,desc")
+                        .with(jwt().jwt(j -> j.subject(UUID.randomUUID().toString()).claim("roles", List.of("ADMIN")))
+                                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isBadRequest());
+    }
 }

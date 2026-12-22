@@ -20,6 +20,9 @@ public class AuditEvent {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
+    @Column(name = "chain_seq", nullable = false, unique = true, updatable = false)
+    private long chainSeq;
+
     @Column(name = "event_id", nullable = false, unique = true, updatable = false)
     private UUID eventId;
 
@@ -63,6 +66,7 @@ public class AuditEvent {
     }
 
     public AuditEvent(UUID id,
+                      long chainSeq,
                       UUID eventId,
                       Instant occurredAt,
                       UUID actorId,
@@ -77,6 +81,7 @@ public class AuditEvent {
                       String hash,
                       Instant createdAt) {
         this.id = id;
+        this.chainSeq = chainSeq;
         this.eventId = eventId;
         this.occurredAt = occurredAt;
         this.actorId = actorId;
@@ -94,6 +99,10 @@ public class AuditEvent {
 
     public UUID getId() {
         return id;
+    }
+
+    public long getChainSeq() {
+        return chainSeq;
     }
 
     public UUID getEventId() {

@@ -25,7 +25,11 @@ class AuditHashAndActionUnitTest {
         assertThat(AuditActionNormalizer.normalize("auth.user.registered")).isEqualTo("USER_REGISTERED");
         assertThat(AuditActionNormalizer.normalize("UserRegistered")).isEqualTo("USER_REGISTERED");
         assertThat(AuditActionNormalizer.normalize("auth.login.succeeded")).isEqualTo("LOGIN_SUCCESS");
+        assertThat(AuditActionNormalizer.normalize("auth.login.success")).isEqualTo("LOGIN_SUCCESS");
         assertThat(AuditActionNormalizer.normalize("LoginSucceeded")).isEqualTo("LOGIN_SUCCESS");
+        assertThat(AuditActionNormalizer.normalize("LoginSuccess")).isEqualTo("LOGIN_SUCCESS");
+        assertThat(AuditActionNormalizer.normalize("transaction.transfer.created")).isEqualTo("TRANSFER_CREATED");
+        assertThat(AuditActionNormalizer.normalize("TransferCreated")).isEqualTo("TRANSFER_CREATED");
         assertThat(AuditActionNormalizer.normalize("customer.receiver.lookedup")).isEqualTo("RECEIVER_LOOKUP");
         assertThat(AuditActionNormalizer.normalize("customer.account.status-changed")).isEqualTo("ACCOUNT_STATUS_CHANGED");
         assertThat(AuditActionNormalizer.normalize("transaction.transfer.review_queued")).isEqualTo("TRANSFER_SENT_TO_REVIEW");

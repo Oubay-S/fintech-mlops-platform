@@ -10,7 +10,9 @@ import com.fintech.platform.security.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -20,12 +22,16 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
 @RequestMapping("/notifications")
 @Tag(name = "Notifications", description = "In-app notification inbox for the authenticated user")
 public class NotificationController {
+
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of("createdAt", "readAt", "type");
 
     private final NotificationService notificationService;
 
@@ -39,7 +45,7 @@ public class NotificationController {
             @RequestParam(name = "unread", defaultValue = "false") boolean unread,
             @PageableDefault(size = 20) Pageable pageable) {
         UUID userId = requireUserId();
-        return notificationService.listNotifications(userId, unread, pageable);
+        return notificationService.listNotifications(userId, unread, sanitizePageable(pageable));
     }
 
     @GetMapping("/unread-count")
@@ -69,5 +75,16 @@ public class NotificationController {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "Missing authenticated user subject");
         }
         return userId;
+    }
+
+    private static Pageable sanitizePageable(Pageable pageable) {
+        int size = Math.min(Math.max(pageable.getPageSize(), 1), MAX_PAGE_SIZE);
+        for (Sort.Order order : pageable.getSort()) {
+            if (!ALLOWED_SORT_FIELDS.contains(order.getProperty())) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                        "Unsupported sort field: " + order.getProperty());
+            }
+        }
+        return PageRequest.of(pageable.getPageNumber(), size, pageable.getSort());
     }
 }

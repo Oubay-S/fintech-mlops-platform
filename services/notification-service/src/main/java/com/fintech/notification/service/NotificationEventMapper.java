@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fintech.notification.domain.NotificationContact;
 import com.fintech.notification.repository.NotificationContactRepository;
+import com.fintech.platform.error.BusinessException;
+import com.fintech.platform.error.ErrorCode;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -247,7 +249,12 @@ public class NotificationEventMapper {
         if (v.isMissingNode() || v.isNull() || v.asText().isBlank()) {
             return null;
         }
-        return UUID.fromString(v.asText());
+        try {
+            return UUID.fromString(v.asText().trim());
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Invalid UUID for field '" + field + "'");
+        }
     }
 
     private static String text(JsonNode node, String field, String fallback) {

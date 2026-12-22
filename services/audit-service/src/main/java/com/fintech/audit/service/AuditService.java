@@ -13,8 +13,8 @@ import com.fintech.platform.error.ErrorCode;
 import jakarta.persistence.criteria.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -34,6 +35,7 @@ import java.util.UUID;
 public class AuditService {
 
     private static final Logger log = LoggerFactory.getLogger(AuditService.class);
+    private static final int VERIFY_BATCH_SIZE = 500;
 
     private final AuditEventRepository auditEventRepository;
     private final AuditChainHeadRepository chainHeadRepository;
@@ -69,7 +71,7 @@ public class AuditService {
         if (eventIdStr == null) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "Event envelope missing required field 'eventId'");
         }
-        UUID eventId = UUID.fromString(eventIdStr);
+        UUID eventId = parseUuid(eventIdStr, "eventId");
 
         if (auditEventRepository.existsByEventId(eventId)) {
             log.debug("Duplicate audit event ignored for eventId={}", eventId);
@@ -77,7 +79,7 @@ public class AuditService {
         }
 
         String occurredAtStr = textOrNull(root, "occurredAt");
-        Instant occurredAt = (occurredAtStr != null ? Instant.parse(occurredAtStr) : Instant.now())
+        Instant occurredAt = (occurredAtStr != null ? parseInstant(occurredAtStr, "occurredAt") : Instant.now())
                 .truncatedTo(ChronoUnit.MICROS);
 
         JsonNode actorNode = root.path("actor");
@@ -96,17 +98,18 @@ public class AuditService {
         JsonNode dataNode = root.path("data");
         String detailsJson = serializeDetails(eventType, dataNode);
 
-        // Lock single chain head row so concurrent writers never fork prev_hash
+        // Lock single chain head row so concurrent writers never fork prev_hash or chain_seq
         AuditChainHead head = chainHeadRepository.findByIdForUpdate(AuditChainHead.SINGLETON_ID)
                 .orElseGet(() -> chainHeadRepository.saveAndFlush(
                         new AuditChainHead(AuditChainHead.SINGLETON_ID, AuditChainHead.GENESIS_HASH)));
 
-        // Re-check idempotency after acquiring the chain lock
+        // Re-check idempotency after acquiring the chain lock (avoids catching DataIntegrityViolationException in tx)
         if (auditEventRepository.existsByEventId(eventId)) {
             log.debug("Duplicate audit event skipped after lock acquisition for eventId={}", eventId);
             return Optional.empty();
         }
 
+        long nextSeq = head.getLastSeq() + 1L;
         String prevHash = head.getLastHash();
         String hash = AuditHashCalculator.compute(
                 prevHash,
@@ -125,6 +128,7 @@ public class AuditService {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         AuditEvent entity = new AuditEvent(
                 UUID.randomUUID(),
+                nextSeq,
                 eventId,
                 occurredAt,
                 actorId,
@@ -140,14 +144,10 @@ public class AuditService {
                 now
         );
 
-        try {
-            entity = auditEventRepository.saveAndFlush(entity);
-        } catch (DataIntegrityViolationException dup) {
-            log.debug("Concurrent duplicate audit event skipped for eventId={}", eventId);
-            return Optional.empty();
-        }
+        entity = auditEventRepository.saveAndFlush(entity);
 
         head.setLastHash(hash);
+        head.setLastSeq(nextSeq);
         head.setUpdatedAt(now);
         chainHeadRepository.saveAndFlush(head);
 
@@ -189,54 +189,62 @@ public class AuditService {
     }
 
     /**
-     * Verifies the full SHA-256 hash chain from GENESIS_HASH to the stored chain head.
+     * Streams verification of the SHA-256 hash chain in bounded memory under a REPEATABLE_READ snapshot.
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ChainVerificationResponse verifyChain() {
-        List<AuditEvent> events = auditEventRepository.findAllByOrderByCreatedAtAscIdAsc();
         Optional<AuditChainHead> headOpt = chainHeadRepository.findById(AuditChainHead.SINGLETON_ID);
         if (headOpt.isEmpty()) {
             return new ChainVerificationResponse(false, 0, null,
                     "Missing audit_chain_head singleton row");
         }
-        if (events.isEmpty()) {
-            String headHash = headOpt.get().getLastHash();
-            if (!AuditChainHead.GENESIS_HASH.equals(headHash)) {
+        AuditChainHead head = headOpt.get();
+
+        String expectedPrev = AuditChainHead.GENESIS_HASH;
+        long lastSeq = 0L;
+        long checked = 0L;
+        PageRequest batch = PageRequest.of(0, VERIFY_BATCH_SIZE);
+
+        while (true) {
+            List<AuditEvent> slice = auditEventRepository.findByChainSeqGreaterThanOrderByChainSeqAsc(lastSeq, batch);
+            if (slice.isEmpty()) {
+                break;
+            }
+            for (AuditEvent current : slice) {
+                long expectedSeq = lastSeq + 1L;
+                if (current.getChainSeq() != expectedSeq) {
+                    return new ChainVerificationResponse(false, checked, current.getId(),
+                            "Sequence gap detected: expected chain_seq=" + expectedSeq + " but found " + current.getChainSeq());
+                }
+                if (!expectedPrev.equals(current.getPrevHash())) {
+                    return new ChainVerificationResponse(false, checked, current.getId(),
+                            "Broken link on audit event " + current.getId() + ": prev_hash mismatch");
+                }
+                String recomputed = AuditHashCalculator.compute(current);
+                if (!recomputed.equals(current.getHash())) {
+                    return new ChainVerificationResponse(false, checked, current.getId(),
+                            "Hash mismatch on audit event " + current.getId());
+                }
+                expectedPrev = current.getHash();
+                lastSeq = current.getChainSeq();
+                checked++;
+            }
+            if (slice.size() < VERIFY_BATCH_SIZE) {
+                break;
+            }
+        }
+
+        if (checked == 0L) {
+            if (!AuditChainHead.GENESIS_HASH.equals(head.getLastHash()) || head.getLastSeq() != 0L) {
                 return new ChainVerificationResponse(false, 0, null,
-                        "Audit event table is empty but chain head does not match genesis hash");
+                        "Audit event table is empty but chain head does not match genesis state");
             }
             return new ChainVerificationResponse(true, 0, null, null);
         }
 
-        Map<String, AuditEvent> byPrevHash = new HashMap<>();
-        for (AuditEvent event : events) {
-            AuditEvent existing = byPrevHash.putIfAbsent(event.getPrevHash(), event);
-            if (existing != null) {
-                return new ChainVerificationResponse(false, 0, event.getId(),
-                        "Hash chain fork detected at prevHash=" + event.getPrevHash());
-            }
-        }
-
-        String expectedPrev = AuditChainHead.GENESIS_HASH;
-        long checked = 0;
-        while (checked < events.size()) {
-            AuditEvent current = byPrevHash.get(expectedPrev);
-            if (current == null) {
-                return new ChainVerificationResponse(false, checked, null,
-                        "Broken link: no event references prevHash=" + expectedPrev);
-            }
-            String recomputed = AuditHashCalculator.compute(current);
-            if (!recomputed.equals(current.getHash())) {
-                return new ChainVerificationResponse(false, checked, current.getId(),
-                        "Hash mismatch on audit event " + current.getId());
-            }
-            expectedPrev = current.getHash();
-            checked++;
-        }
-
-        if (!headOpt.get().getLastHash().equals(expectedPrev)) {
+        if (!head.getLastHash().equals(expectedPrev) || head.getLastSeq() != lastSeq) {
             return new ChainVerificationResponse(false, checked, null,
-                    "Chain head last_hash does not match terminal event hash");
+                    "Chain head does not match terminal event hash/sequence");
         }
         return new ChainVerificationResponse(true, checked, null, null);
     }
@@ -250,6 +258,7 @@ public class AuditService {
                     : dataNode);
             return objectMapper.writeValueAsString(wrapper);
         } catch (Exception e) {
+            log.warn("Failed to serialize details JSON for audit event type='{}': {}", eventType, e.getMessage());
             return "{}";
         }
     }
@@ -261,6 +270,24 @@ public class AuditService {
         }
         String text = v.asText();
         return text == null || text.isBlank() ? null : text.trim();
+    }
+
+    private static UUID parseUuid(String raw, String fieldName) {
+        try {
+            return UUID.fromString(raw);
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Invalid UUID for field '" + fieldName + "'");
+        }
+    }
+
+    private static Instant parseInstant(String raw, String fieldName) {
+        try {
+            return Instant.parse(raw);
+        } catch (DateTimeParseException e) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Invalid ISO-8601 timestamp for field '" + fieldName + "'");
+        }
     }
 
     private static UUID tryParseUuid(String raw) {

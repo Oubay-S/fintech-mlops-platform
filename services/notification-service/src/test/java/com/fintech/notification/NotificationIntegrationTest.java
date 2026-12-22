@@ -186,5 +186,24 @@ class NotificationIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(prom).contains("fintech_notifications_sent_total");
+
+        // Malformed UUID on /internal/events returns 400
+        String badEnvelope = objectMapper.writeValueAsString(Map.of(
+                "eventId", "bad-uuid",
+                "type", "transaction.transfer.completed"
+        ));
+        mockMvc.perform(post("/internal/events")
+                        .with(jwt().jwt(j -> j.subject("transaction-service").claim("roles", List.of("SERVICE")))
+                                .authorities(new SimpleGrantedAuthority("ROLE_SERVICE")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(badEnvelope))
+                .andExpect(status().isBadRequest());
+
+        // Unsupported sort field on /notifications returns 400
+        mockMvc.perform(get("/notifications")
+                        .param("sort", "invalidField,asc")
+                        .with(jwt().jwt(j -> j.subject(senderId.toString()).claim("roles", List.of("CUSTOMER")))
+                                .authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"))))
+                .andExpect(status().isBadRequest());
     }
 }

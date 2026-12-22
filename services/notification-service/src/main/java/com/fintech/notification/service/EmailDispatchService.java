@@ -12,23 +12,31 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
  * Best-effort SMTP email dispatcher (Mailpit in local/compose environments).
- * Failures never bubble up to callers; rows stay FAILED with exponential backoff for EmailRetryJob.
+ * Claiming and result persistence use short DB transactions; network SMTP calls run outside transactions.
  */
 @Service
 public class EmailDispatchService {
 
     private static final Logger log = LoggerFactory.getLogger(EmailDispatchService.class);
+    private static final List<EmailStatus> RETRYABLE = List.of(EmailStatus.PENDING, EmailStatus.FAILED);
+    private static final long LEASE_SECONDS = 60L;
+
+    public record ClaimedEmail(UUID emailLogId, String recipient, String subject, String body, int attemptNumber) {
+    }
 
     private final EmailLogRepository emailLogRepository;
     private final NotificationRepository notificationRepository;
@@ -67,9 +75,139 @@ public class EmailDispatchService {
         this.maxAttempts = maxAttempts;
     }
 
+    /**
+     * Claims a batch of due emails inside a short transaction using SKIP LOCKED and a temporary lease
+     * so DB connections and row locks are released before any SMTP network I/O occurs.
+     */
     @Transactional
-    public void attemptSendById(UUID emailLogId) {
-        emailLogRepository.findByIdForUpdate(emailLogId).ifPresent(this::attemptSend);
+    public List<ClaimedEmail> claimDueEmails(int batchSize) {
+        Instant now = Instant.now();
+        List<EmailLog> due = emailLogRepository.findDueForRetry(
+                RETRYABLE,
+                maxAttempts,
+                now,
+                PageRequest.of(0, batchSize)
+        );
+        if (due.isEmpty()) {
+            return List.of();
+        }
+
+        JavaMailSender mailSender = mailSenderProvider.getIfAvailable();
+        List<ClaimedEmail> claimed = new ArrayList<>();
+
+        for (EmailLog emailLog : due) {
+            if (!mailEnabled || mailSender == null) {
+                emailLog.setStatus(EmailStatus.SKIPPED);
+                emailLog.setFailureReason(mailSender == null ? "JavaMailSender not configured" : "Mail dispatch disabled");
+                emailLogRepository.save(emailLog);
+                metrics.record("email", "skipped");
+                continue;
+            }
+
+            Notification notification = notificationRepository.findById(emailLog.getNotificationId()).orElse(null);
+            if (notification == null) {
+                emailLog.setStatus(EmailStatus.SKIPPED);
+                emailLog.setFailureReason("Referenced notification not found");
+                emailLogRepository.save(emailLog);
+                metrics.record("email", "skipped");
+                continue;
+            }
+
+            if (emailLog.getRecipient() == null || emailLog.getRecipient().isBlank()) {
+                Optional<NotificationContact> contactOpt = contactRepository != null
+                        ? contactRepository.findById(notification.getUserId())
+                        : Optional.empty();
+                if (contactOpt.isPresent() && contactOpt.get().getEmail() != null && !contactOpt.get().getEmail().isBlank()) {
+                    emailLog.setRecipient(contactOpt.get().getEmail());
+                } else {
+                    int nextAttempts = emailLog.getAttempts() + 1;
+                    emailLog.setAttempts(nextAttempts);
+                    if (nextAttempts >= maxAttempts) {
+                        emailLog.setStatus(EmailStatus.SKIPPED);
+                        emailLog.setFailureReason("No contact email registered after " + nextAttempts + " attempts");
+                        metrics.record("email", "skipped");
+                    } else {
+                        long backoffSeconds = backoffSeconds(nextAttempts);
+                        emailLog.setStatus(EmailStatus.PENDING);
+                        emailLog.setFailureReason("Awaiting contact email registration for user " + notification.getUserId());
+                        emailLog.setNextAttemptAt(now.plusSeconds(backoffSeconds));
+                    }
+                    emailLogRepository.save(emailLog);
+                    continue;
+                }
+            }
+
+            int attempt = emailLog.getAttempts() + 1;
+            emailLog.setAttempts(attempt);
+            emailLog.setNextAttemptAt(now.plusSeconds(LEASE_SECONDS));
+            emailLogRepository.save(emailLog);
+            claimed.add(new ClaimedEmail(
+                    emailLog.getId(),
+                    emailLog.getRecipient(),
+                    notification.getTitle(),
+                    notification.getBody(),
+                    attempt
+            ));
+        }
+        return claimed;
+    }
+
+    /**
+     * Executes SMTP delivery outside any DB transaction and persists the result in a short transaction.
+     */
+    public void sendClaimed(ClaimedEmail claimed) {
+        JavaMailSender mailSender = mailSenderProvider.getIfAvailable();
+        if (!mailEnabled || mailSender == null) {
+            recordSkipped(claimed.emailLogId(), mailSender == null ? "JavaMailSender not configured" : "Mail dispatch disabled");
+            return;
+        }
+        try {
+            SimpleMailMessage message = new SimpleMailMessage();
+            message.setFrom(fromAddress);
+            message.setTo(claimed.recipient());
+            message.setSubject(claimed.subject());
+            message.setText(claimed.body());
+            mailSender.send(message);
+            recordSent(claimed.emailLogId());
+            log.debug("Sent notification email [{}] to {}", claimed.emailLogId(), claimed.recipient());
+        } catch (Exception ex) {
+            long backoff = backoffSeconds(claimed.attemptNumber());
+            recordFailed(claimed.emailLogId(), truncate(ex.getMessage(), 1000), backoff);
+            log.warn("Failed to send notification email [{}] (attempt {}), next retry in {}s: {}",
+                    claimed.emailLogId(), claimed.attemptNumber(), backoff, ex.getMessage());
+        }
+    }
+
+    @Transactional
+    public void recordSent(UUID emailLogId) {
+        emailLogRepository.findById(emailLogId).ifPresent(emailLog -> {
+            emailLog.setStatus(EmailStatus.SENT);
+            emailLog.setSentAt(Instant.now());
+            emailLog.setFailureReason(null);
+            emailLogRepository.save(emailLog);
+            metrics.record("email", "sent");
+        });
+    }
+
+    @Transactional
+    public void recordFailed(UUID emailLogId, String reason, long backoffSeconds) {
+        emailLogRepository.findById(emailLogId).ifPresent(emailLog -> {
+            emailLog.setStatus(EmailStatus.FAILED);
+            emailLog.setFailureReason(reason);
+            emailLog.setNextAttemptAt(Instant.now().plusSeconds(backoffSeconds));
+            emailLogRepository.save(emailLog);
+            metrics.record("email", "failed");
+        });
+    }
+
+    @Transactional
+    public void recordSkipped(UUID emailLogId, String reason) {
+        emailLogRepository.findById(emailLogId).ifPresent(emailLog -> {
+            emailLog.setStatus(EmailStatus.SKIPPED);
+            emailLog.setFailureReason(reason);
+            emailLogRepository.save(emailLog);
+            metrics.record("email", "skipped");
+        });
     }
 
     @Transactional
@@ -100,7 +238,6 @@ public class EmailDispatchService {
             return;
         }
 
-        // Resolve deferred recipient if the event arrived before auth.user.registered contact sync
         if (emailLog.getRecipient() == null || emailLog.getRecipient().isBlank()) {
             Optional<NotificationContact> contactOpt = contactRepository != null
                     ? contactRepository.findById(notification.getUserId())
@@ -115,10 +252,9 @@ public class EmailDispatchService {
                     emailLogRepository.save(emailLog);
                     metrics.record("email", "skipped");
                 } else {
-                    long backoffSeconds = Math.min(30L * (1L << Math.min(emailLog.getAttempts() - 1, 4)), 300L);
                     emailLog.setStatus(EmailStatus.PENDING);
                     emailLog.setFailureReason("Awaiting contact email registration for user " + notification.getUserId());
-                    emailLog.setNextAttemptAt(Instant.now().plusSeconds(backoffSeconds));
+                    emailLog.setNextAttemptAt(Instant.now().plusSeconds(backoffSeconds(emailLog.getAttempts())));
                     emailLogRepository.save(emailLog);
                 }
                 return;
@@ -139,17 +275,18 @@ public class EmailDispatchService {
             emailLog.setFailureReason(null);
             emailLogRepository.save(emailLog);
             metrics.record("email", "sent");
-            log.debug("Sent notification email [{}] to {}", emailLog.getId(), emailLog.getRecipient());
         } catch (Exception ex) {
-            long backoffSeconds = Math.min(30L * (1L << Math.min(emailLog.getAttempts() - 1, 4)), 300L);
+            long backoff = backoffSeconds(emailLog.getAttempts());
             emailLog.setStatus(EmailStatus.FAILED);
             emailLog.setFailureReason(truncate(ex.getMessage(), 1000));
-            emailLog.setNextAttemptAt(Instant.now().plusSeconds(backoffSeconds));
+            emailLog.setNextAttemptAt(Instant.now().plusSeconds(backoff));
             emailLogRepository.save(emailLog);
             metrics.record("email", "failed");
-            log.warn("Failed to send notification email [{}] (attempt {}), next retry in {}s: {}",
-                    emailLog.getId(), emailLog.getAttempts(), backoffSeconds, ex.getMessage());
         }
+    }
+
+    private static long backoffSeconds(int attempts) {
+        return Math.min(30L * (1L << Math.min(Math.max(attempts - 1, 0), 4)), 300L);
     }
 
     private static String truncate(String s, int max) {

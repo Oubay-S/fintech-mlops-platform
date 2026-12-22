@@ -27,20 +27,18 @@ public class NotificationService {
     private final NotificationRepository notificationRepository;
     private final NotificationEventMapper eventMapper;
     private final NotificationTxHelper txHelper;
-    private final EmailDispatchService emailDispatchService;
 
     public NotificationService(NotificationRepository notificationRepository,
                                NotificationEventMapper eventMapper,
-                               NotificationTxHelper txHelper,
-                               EmailDispatchService emailDispatchService) {
+                               NotificationTxHelper txHelper) {
         this.notificationRepository = notificationRepository;
         this.eventMapper = eventMapper;
         this.txHelper = txHelper;
-        this.emailDispatchService = emailDispatchService;
     }
 
     /**
      * Ingests a parsed EventEnvelope JSON payload idempotently.
+     * Email dispatch is intentionally decoupled and drained asynchronously by EmailRetryJob.
      *
      * @return number of newly created in-app notifications (0 if duplicate or non-notifiable)
      */
@@ -58,7 +56,7 @@ public class NotificationService {
         if (eventIdNode.isMissingNode() || eventIdNode.isNull() || eventIdNode.asText().isBlank()) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "Event envelope missing required field 'eventId'");
         }
-        UUID eventId = UUID.fromString(eventIdNode.asText());
+        UUID eventId = parseUuid(eventIdNode.asText(), "eventId");
         JsonNode dataNode = root.path("data");
 
         String normalized = eventType.toLowerCase();
@@ -76,9 +74,6 @@ public class NotificationService {
                         txHelper.createNotificationWithEmailLog(eventId, draft);
                 if (created.isPresent()) {
                     createdCount++;
-                    if (created.get().shouldSendEmail()) {
-                        emailDispatchService.attemptSendById(created.get().emailLogId());
-                    }
                 } else {
                     log.debug("Duplicate notification skipped for eventId={} userId={}", eventId, draft.userId());
                 }
@@ -98,10 +93,19 @@ public class NotificationService {
         if (userIdStr == null || userIdStr.isBlank() || email == null || email.isBlank()) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "auth.user.registered missing userId or email");
         }
-        UUID userId = UUID.fromString(userIdStr);
+        UUID userId = parseUuid(userIdStr, "userId");
         String displayName = dataNode.path("displayName").asText(null);
         String role = dataNode.path("role").asText("CUSTOMER");
         txHelper.upsertContact(userId, email, displayName, role);
+    }
+
+    private static UUID parseUuid(String raw, String fieldName) {
+        try {
+            return UUID.fromString(raw.trim());
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Invalid UUID for field '" + fieldName + "'");
+        }
     }
 
     @Transactional(readOnly = true)

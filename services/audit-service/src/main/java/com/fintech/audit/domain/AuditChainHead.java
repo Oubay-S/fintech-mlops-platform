@@ -24,6 +24,9 @@ public class AuditChainHead {
     @Column(name = "last_hash", nullable = false, length = 64)
     private String lastHash = GENESIS_HASH;
 
+    @Column(name = "last_seq", nullable = false)
+    private long lastSeq = 0L;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt = Instant.now();
 
@@ -33,6 +36,7 @@ public class AuditChainHead {
     public AuditChainHead(Short id, String lastHash) {
         this.id = id;
         this.lastHash = lastHash;
+        this.lastSeq = 0L;
         this.updatedAt = Instant.now();
     }
 
@@ -50,6 +54,14 @@ public class AuditChainHead {
 
     public void setLastHash(String lastHash) {
         this.lastHash = lastHash;
+    }
+
+    public long getLastSeq() {
+        return lastSeq;
+    }
+
+    public void setLastSeq(long lastSeq) {
+        this.lastSeq = lastSeq;
     }
 
     public Instant getUpdatedAt() {

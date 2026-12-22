@@ -1,6 +1,7 @@
 package com.fintech.audit.repository;
 
 import com.fintech.audit.domain.AuditEvent;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
@@ -14,5 +15,5 @@ public interface AuditEventRepository extends JpaRepository<AuditEvent, UUID>, J
 
     Optional<AuditEvent> findByEventId(UUID eventId);
 
-    List<AuditEvent> findAllByOrderByCreatedAtAscIdAsc();
+    List<AuditEvent> findByChainSeqGreaterThanOrderByChainSeqAsc(long afterSeq, Pageable pageable);
 }

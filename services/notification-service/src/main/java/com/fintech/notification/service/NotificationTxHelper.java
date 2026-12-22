@@ -100,7 +100,7 @@ public class NotificationTxHelper {
                     EmailStatus.PENDING,
                     "Awaiting contact email registration for user " + draft.userId()
             );
-            awaitingContact.setNextAttemptAt(Instant.now().plusSeconds(30));
+            awaitingContact.setNextAttemptAt(Instant.now());
             emailLogRepository.saveAndFlush(awaitingContact);
             return Optional.of(new CreatedNotification(notification.getId(), awaitingContact.getId(), false));
         }
@@ -112,8 +112,8 @@ public class NotificationTxHelper {
                 EmailStatus.PENDING,
                 null
         );
-        // Brief grace window prevents EmailRetryJob from racing the immediate initial send attempt
-        pending.setNextAttemptAt(Instant.now().plusSeconds(30));
+        // Drained asynchronously by EmailRetryJob so AMQP/HTTP ingestion never blocks on SMTP
+        pending.setNextAttemptAt(Instant.now());
         emailLogRepository.saveAndFlush(pending);
         return Optional.of(new CreatedNotification(notification.getId(), pending.getId(), true));
     }
