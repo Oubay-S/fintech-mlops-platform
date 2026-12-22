@@ -29,17 +29,24 @@ public class AuditEventListener {
 
     @RabbitListener(queues = "${app.messaging.queues.audit-events:audit.events}")
     public void onMessage(String messagePayload) {
+        String eventId = "unknown";
+        String eventType = "unknown";
+        int payloadLength = messagePayload == null ? 0 : messagePayload.length();
         try {
             JsonNode root = objectMapper.readTree(messagePayload);
             if (root.isTextual()) {
                 root = objectMapper.readTree(root.asText());
             }
+            eventId = root.path("eventId").asText("unknown");
+            eventType = root.path("type").asText("unknown");
             auditService.recordEvent(root);
         } catch (BusinessException | JsonProcessingException | IllegalArgumentException | DateTimeParseException e) {
-            log.error("Poison audit AMQP event rejected to DLQ: {}", messagePayload, e);
+            log.error("Poison audit AMQP event rejected to DLQ [eventId={}, type={}, bytes={}]: {}",
+                    eventId, eventType, payloadLength, e.getMessage());
             throw new AmqpRejectAndDontRequeueException("Poison event payload rejected to DLQ", e);
         } catch (Exception e) {
-            log.error("Transient failure processing audit AMQP event payload: {}", messagePayload, e);
+            log.error("Transient failure processing audit AMQP event [eventId={}, type={}, bytes={}]: {}",
+                    eventId, eventType, payloadLength, e.getMessage());
             throw new RuntimeException("Error processing audit event message", e);
         }
     }

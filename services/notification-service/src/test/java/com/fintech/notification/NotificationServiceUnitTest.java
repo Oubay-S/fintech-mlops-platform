@@ -152,6 +152,44 @@ class NotificationServiceUnitTest {
     }
 
     @Test
+    @DisplayName("Missing-contact PENDING email stays retryable and sends once contact email arrives")
+    @SuppressWarnings("unchecked")
+    void testMissingContactResolvesOnRetry() {
+        EmailLogRepository emailLogRepository = mock(EmailLogRepository.class);
+        NotificationRepository notificationRepository = mock(NotificationRepository.class);
+        JavaMailSender mailSender = mock(JavaMailSender.class);
+        ObjectProvider<JavaMailSender> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(mailSender);
+
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        NotificationMetrics metrics = new NotificationMetrics(registry);
+        EmailDispatchService dispatchService = new EmailDispatchService(
+                emailLogRepository, notificationRepository, contactRepository,
+                provider, metrics, "no-reply@fintech.test", true, 5);
+
+        UUID userId = UUID.randomUUID();
+        UUID notifId = UUID.randomUUID();
+        Notification notif = new Notification(notifId, userId, "TRANSFER_COMPLETED",
+                "Funds received", "You received 10.00.", "{}", UUID.randomUUID());
+        EmailLog log = new EmailLog(UUID.randomUUID(), notifId, "", EmailStatus.PENDING, "Awaiting contact");
+
+        when(notificationRepository.findById(notifId)).thenReturn(Optional.of(notif));
+        when(contactRepository.findById(userId)).thenReturn(Optional.empty());
+
+        dispatchService.attemptSend(log);
+        assertThat(log.getStatus()).isEqualTo(EmailStatus.PENDING);
+        assertThat(log.getAttempts()).isEqualTo(1);
+
+        when(contactRepository.findById(userId))
+                .thenReturn(Optional.of(new NotificationContact(userId, "bob@fintech.test", "Bob", "CUSTOMER")));
+
+        dispatchService.attemptSend(log);
+        assertThat(log.getStatus()).isEqualTo(EmailStatus.SENT);
+        assertThat(log.getRecipient()).isEqualTo("bob@fintech.test");
+        assertThat(log.getAttempts()).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("Poison AMQP payload is rejected to DLQ without requeue")
     void testPoisonAmqpMessageRejected() {
         NotificationService notificationService = mock(NotificationService.class);

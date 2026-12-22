@@ -29,17 +29,24 @@ public class NotificationEventListener {
 
     @RabbitListener(queues = "${app.messaging.queues.notification-events:notification.events}")
     public void onMessage(String messagePayload) {
+        String eventId = "unknown";
+        String eventType = "unknown";
+        int payloadLength = messagePayload == null ? 0 : messagePayload.length();
         try {
             JsonNode root = objectMapper.readTree(messagePayload);
             if (root.isTextual()) {
                 root = objectMapper.readTree(root.asText());
             }
+            eventId = root.path("eventId").asText("unknown");
+            eventType = root.path("type").asText("unknown");
             notificationService.processEvent(root);
         } catch (BusinessException | JsonProcessingException | IllegalArgumentException | DateTimeParseException e) {
-            log.error("Poison notification AMQP event rejected to DLQ: {}", messagePayload, e);
+            log.error("Poison notification AMQP event rejected to DLQ [eventId={}, type={}, bytes={}]: {}",
+                    eventId, eventType, payloadLength, e.getMessage());
             throw new AmqpRejectAndDontRequeueException("Poison event payload rejected to DLQ", e);
         } catch (Exception e) {
-            log.error("Transient failure processing notification AMQP event payload: {}", messagePayload, e);
+            log.error("Transient failure processing notification AMQP event [eventId={}, type={}, bytes={}]: {}",
+                    eventId, eventType, payloadLength, e.getMessage());
             throw new RuntimeException("Error processing notification event message", e);
         }
     }

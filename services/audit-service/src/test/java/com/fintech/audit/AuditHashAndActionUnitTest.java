@@ -24,6 +24,8 @@ class AuditHashAndActionUnitTest {
     void testActionNormalization() {
         assertThat(AuditActionNormalizer.normalize("auth.user.registered")).isEqualTo("USER_REGISTERED");
         assertThat(AuditActionNormalizer.normalize("UserRegistered")).isEqualTo("USER_REGISTERED");
+        assertThat(AuditActionNormalizer.normalize("auth.login.succeeded")).isEqualTo("LOGIN_SUCCESS");
+        assertThat(AuditActionNormalizer.normalize("LoginSucceeded")).isEqualTo("LOGIN_SUCCESS");
         assertThat(AuditActionNormalizer.normalize("customer.receiver.lookedup")).isEqualTo("RECEIVER_LOOKUP");
         assertThat(AuditActionNormalizer.normalize("customer.account.status-changed")).isEqualTo("ACCOUNT_STATUS_CHANGED");
         assertThat(AuditActionNormalizer.normalize("transaction.transfer.review_queued")).isEqualTo("TRANSFER_SENT_TO_REVIEW");
@@ -49,6 +51,24 @@ class AuditHashAndActionUnitTest {
                 "TRANSFER_COMPLETED", "TRANSFER", "res-1", "corr-1", "{\"amount\":\"99.00\"}");
 
         assertThat(h1).hasSize(64).isEqualTo(h2).isNotEqualTo(tampered);
+
+        // null vs empty string must hash differently
+        String withNull = AuditHashCalculator.compute(
+                AuditChainHead.GENESIS_HASH, eventId, ts, actorId, null, null,
+                "TRANSFER_COMPLETED", "TRANSFER", "res-1", "corr-1", "{}");
+        String withEmpty = AuditHashCalculator.compute(
+                AuditChainHead.GENESIS_HASH, eventId, ts, actorId, "", "",
+                "TRANSFER_COMPLETED", "TRANSFER", "res-1", "corr-1", "{}");
+        assertThat(withNull).isNotEqualTo(withEmpty);
+
+        // Delimiter injection across fields must hash differently
+        String boundaryA = AuditHashCalculator.compute(
+                AuditChainHead.GENESIS_HASH, eventId, ts, actorId, "A\nB", "C",
+                "TRANSFER_COMPLETED", "TRANSFER", "res-1", "corr-1", "{}");
+        String boundaryB = AuditHashCalculator.compute(
+                AuditChainHead.GENESIS_HASH, eventId, ts, actorId, "A", "B\nC",
+                "TRANSFER_COMPLETED", "TRANSFER", "res-1", "corr-1", "{}");
+        assertThat(boundaryA).isNotEqualTo(boundaryB);
     }
 
     @Test

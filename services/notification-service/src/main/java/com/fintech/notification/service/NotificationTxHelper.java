@@ -75,21 +75,10 @@ public class NotificationTxHelper {
         metrics.record("in_app", "sent");
 
         Optional<NotificationContact> contactOpt = contactRepository.findById(draft.userId());
-        if (contactOpt.isEmpty() || contactOpt.get().getEmail() == null || contactOpt.get().getEmail().isBlank()) {
-            EmailLog skipped = new EmailLog(
-                    UUID.randomUUID(),
-                    notification.getId(),
-                    "unknown",
-                    EmailStatus.SKIPPED,
-                    "No contact email registered for user " + draft.userId()
-            );
-            emailLogRepository.saveAndFlush(skipped);
-            metrics.record("email", "skipped");
-            return Optional.of(new CreatedNotification(notification.getId(), skipped.getId(), false));
-        }
-
-        String recipient = contactOpt.get().getEmail();
         if (!mailEnabled) {
+            String recipient = contactOpt.map(NotificationContact::getEmail)
+                    .filter(e -> !e.isBlank())
+                    .orElse("unknown");
             EmailLog skipped = new EmailLog(
                     UUID.randomUUID(),
                     notification.getId(),
@@ -102,13 +91,29 @@ public class NotificationTxHelper {
             return Optional.of(new CreatedNotification(notification.getId(), skipped.getId(), false));
         }
 
+        if (contactOpt.isEmpty() || contactOpt.get().getEmail() == null || contactOpt.get().getEmail().isBlank()) {
+            // Keep retryable so out-of-order auth.user.registered events can resolve the recipient on retry
+            EmailLog awaitingContact = new EmailLog(
+                    UUID.randomUUID(),
+                    notification.getId(),
+                    "",
+                    EmailStatus.PENDING,
+                    "Awaiting contact email registration for user " + draft.userId()
+            );
+            awaitingContact.setNextAttemptAt(Instant.now().plusSeconds(30));
+            emailLogRepository.saveAndFlush(awaitingContact);
+            return Optional.of(new CreatedNotification(notification.getId(), awaitingContact.getId(), false));
+        }
+
         EmailLog pending = new EmailLog(
                 UUID.randomUUID(),
                 notification.getId(),
-                recipient,
+                contactOpt.get().getEmail(),
                 EmailStatus.PENDING,
                 null
         );
+        // Brief grace window prevents EmailRetryJob from racing the immediate initial send attempt
+        pending.setNextAttemptAt(Instant.now().plusSeconds(30));
         emailLogRepository.saveAndFlush(pending);
         return Optional.of(new CreatedNotification(notification.getId(), pending.getId(), true));
     }

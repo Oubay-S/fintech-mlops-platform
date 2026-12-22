@@ -14,9 +14,14 @@ import org.springframework.data.repository.query.Param;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface EmailLogRepository extends JpaRepository<EmailLog, UUID> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM EmailLog e WHERE e.id = :id")
+    Optional<EmailLog> findByIdForUpdate(@Param("id") UUID id);
 
     List<EmailLog> findByNotificationId(UUID notificationId);
 

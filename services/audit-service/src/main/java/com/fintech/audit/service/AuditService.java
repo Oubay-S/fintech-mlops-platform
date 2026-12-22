@@ -18,6 +18,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -190,10 +191,20 @@ public class AuditService {
     /**
      * Verifies the full SHA-256 hash chain from GENESIS_HASH to the stored chain head.
      */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ChainVerificationResponse verifyChain() {
         List<AuditEvent> events = auditEventRepository.findAllByOrderByCreatedAtAscIdAsc();
+        Optional<AuditChainHead> headOpt = chainHeadRepository.findById(AuditChainHead.SINGLETON_ID);
+        if (headOpt.isEmpty()) {
+            return new ChainVerificationResponse(false, 0, null,
+                    "Missing audit_chain_head singleton row");
+        }
         if (events.isEmpty()) {
+            String headHash = headOpt.get().getLastHash();
+            if (!AuditChainHead.GENESIS_HASH.equals(headHash)) {
+                return new ChainVerificationResponse(false, 0, null,
+                        "Audit event table is empty but chain head does not match genesis hash");
+            }
             return new ChainVerificationResponse(true, 0, null, null);
         }
 
@@ -223,8 +234,7 @@ public class AuditService {
             checked++;
         }
 
-        Optional<AuditChainHead> head = chainHeadRepository.findById(AuditChainHead.SINGLETON_ID);
-        if (head.isPresent() && !head.get().getLastHash().equals(expectedPrev)) {
+        if (!headOpt.get().getLastHash().equals(expectedPrev)) {
             return new ChainVerificationResponse(false, checked, null,
                     "Chain head last_hash does not match terminal event hash");
         }

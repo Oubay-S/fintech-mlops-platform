@@ -170,4 +170,24 @@ class AuditIntegrationTest {
                 .andReturn().getResponse().getContentAsString();
         assertThat(prom).contains("fintech_audit_events_total");
     }
+
+    @Test
+    @DisplayName("GET /audit/verify fails when audit_chain_head is missing or mismatched on an empty table")
+    void testVerifyRejectsMissingOrMismatchedHeadOnEmptyTable() throws Exception {
+        // Missing head row
+        chainHeadRepository.deleteAll();
+        mockMvc.perform(get("/audit/verify")
+                        .with(jwt().jwt(j -> j.subject(UUID.randomUUID().toString()).claim("roles", List.of("ADMIN")))
+                                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(false));
+
+        // Non-genesis head row on empty table
+        chainHeadRepository.saveAndFlush(new AuditChainHead(AuditChainHead.SINGLETON_ID, "a".repeat(64)));
+        mockMvc.perform(get("/audit/verify")
+                        .with(jwt().jwt(j -> j.subject(UUID.randomUUID().toString()).claim("roles", List.of("ADMIN")))
+                                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(false));
+    }
 }

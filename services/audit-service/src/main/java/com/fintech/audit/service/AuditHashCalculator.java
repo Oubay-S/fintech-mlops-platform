@@ -28,22 +28,21 @@ public final class AuditHashCalculator {
                                  String resourceId,
                                  String correlationId,
                                  String detailsJson) {
-        String canonical = String.join("\n",
-                safe(prevHash),
-                safe(eventId),
-                safe(occurredAt),
-                safe(actorId),
-                safe(actorRole),
-                safe(actorLabel),
-                safe(action),
-                safe(resourceType),
-                safe(resourceId),
-                safe(correlationId),
-                safe(detailsJson)
-        );
+        StringBuilder canonical = new StringBuilder(256);
+        appendField(canonical, prevHash);
+        appendField(canonical, eventId);
+        appendField(canonical, occurredAt);
+        appendField(canonical, actorId);
+        appendField(canonical, actorRole);
+        appendField(canonical, actorLabel);
+        appendField(canonical, action);
+        appendField(canonical, resourceType);
+        appendField(canonical, resourceId);
+        appendField(canonical, correlationId);
+        appendField(canonical, detailsJson);
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] bytes = digest.digest(canonical.getBytes(StandardCharsets.UTF_8));
+            byte[] bytes = digest.digest(canonical.toString().getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(bytes);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 algorithm unavailable", e);
@@ -66,7 +65,16 @@ public final class AuditHashCalculator {
         );
     }
 
-    private static String safe(Object value) {
-        return value == null ? "" : value.toString();
+    /**
+     * Length-prefixed encoding that distinguishes null from empty string and prevents delimiter collisions.
+     */
+    private static void appendField(StringBuilder out, Object value) {
+        if (value == null) {
+            out.append("-1;");
+            return;
+        }
+        String text = value.toString();
+        int byteLen = text.getBytes(StandardCharsets.UTF_8).length;
+        out.append(byteLen).append(':').append(text).append(';');
     }
 }
