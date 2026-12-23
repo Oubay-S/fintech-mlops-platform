@@ -1,0 +1,43 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-config
+  namespace: platform
+  labels:
+    app.kubernetes.io/name: platform-config
+    app.kubernetes.io/component: configuration
+    app.kubernetes.io/part-of: fintech-mlops-platform
+    app.kubernetes.io/managed-by: kustomize
+data:
+  SPRING_PROFILES_ACTIVE: "prod"
+  SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "5"
+  SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: "5000"
+  SERVER_SHUTDOWN: "graceful"
+  SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: "30s"
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+  MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE: "livenessState"
+  MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: "readinessState,db"
+  APP_OUTBOX_PUBLISHER: "rabbitmq"
+  SPRING_RABBITMQ_HOST: "rabbitmq.data.svc.cluster.local"
+  SPRING_RABBITMQ_PORT: "5672"
+  SPRING_MAIL_HOST: "mailpit.data.svc.cluster.local"
+  SPRING_MAIL_PORT: "1025"
+  APP_JWT_JWK_SET_URI: "http://auth-service:8081/.well-known/jwks.json"
+  APP_JWT_ISSUER: "fintech-auth-service"
+  APP_JWT_AUDIENCE: "fintech-platform"
+  APP_SERVICE_TOKEN_AUTH_URL: "http://auth-service:8081/internal/auth/service-token"
+  APP_CUSTOMER_URL: "http://customer-service:8082"
+  APP_TRANSACTION_URL: "http://transaction-service:8083"
+  APP_RISK_URL: "http://risk-service:8084"
+  ML_SERVING_URL: "http://ml-serving:8000"
+  APP_SECURITY_COOKIE_SECURE: "false"
+  APP_SECURITY_TRUST_PROXY_HEADERS: "false"
+  RISK_POLICY_VERSION: "v2.3"
+  RISK_POLICY_REVIEW_BALANCE_RATIO: "0.8"
+  MLFLOW_TRACKING_URI: "http://mlflow.data.svc.cluster.local:5000"
+  MLFLOW_S3_ENDPOINT_URL: "http://minio.data.svc.cluster.local:9000"
+  MODEL_NAME: "fraud-detector"
+  MODEL_ALIAS: "production"
+  VIZ_DATA_DIR: "/app/ml/visualization/data"
+  VIZ_MAX_POINTS: "2000"
+  LOG_LEVEL: "INFO"

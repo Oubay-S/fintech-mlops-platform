@@ -4,8 +4,33 @@ kind: Kustomization
 resources:
   - ../../base/namespaces
   - ../../base/data
+  - ../../base/platform
+  - ../../ingress
 
 labels:
   - pairs:
       environment: dev
     includeSelectors: false
+
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      namespace: platform
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      group: autoscaling
+      version: v2
+      kind: HorizontalPodAutoscaler
+      namespace: platform
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 3

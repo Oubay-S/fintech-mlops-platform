@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - configmap.yaml
+  - auth-service.yaml
+  - customer-service.yaml
+  - transaction-service.yaml
+  - risk-service.yaml
+  - notification-service.yaml
+  - audit-service.yaml
+  - ml-serving.yaml
+  - hpa.yaml
+  - network-policies.yaml
