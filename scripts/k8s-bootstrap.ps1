@@ -8,8 +8,11 @@
     the required Kubernetes Secrets from a local .env via k8s-secrets.ps1,
     applies the Kustomize overlay, waits for the data-layer workloads and
     bootstrap Jobs (including the deterministic MLflow seed Job unless
-    -SkipSeed is specified), then prints a status summary and port-forward
-    commands. Secrets are never printed.
+    -SkipSeed is specified), waits for the platform Deployments (unless
+    -DataOnly is specified), then prints a status summary and port-forward
+    commands. Secrets are never printed. When -DataOnly is not set, the three
+    optional /viz ConfigMaps (ml-viz-pca, ml-viz-tsne, ml-viz-umap) are also
+    created/updated idempotently from ml/visualization/data/*.json.
 
 .PARAMETER Overlay
     Kustomize overlay directory (default: k8s/overlays/dev).
@@ -28,6 +31,10 @@
 
 .PARAMETER SkipSeed
     Skip waiting for the mlflow-seed Job (default: false).
+
+.PARAMETER DataOnly
+    Only bootstrap the data layer: skip the /viz ConfigMaps and do not wait for
+    the platform Deployments (default: false).
 #>
 [CmdletBinding()]
 param(
@@ -36,7 +43,8 @@ param(
     [switch]$StartMinikube,
     [int]$Cpus = 4,
     [int]$MemoryMb = 6144,
-    [switch]$SkipSeed
+    [switch]$SkipSeed,
+    [switch]$DataOnly
 )
 
 Set-StrictMode -Version Latest
@@ -67,6 +75,36 @@ function Invoke-KubectlChecked {
     }
     if ($exitCode -ne 0) {
         throw "$FailureMessage (exit code $exitCode)."
+    }
+}
+
+function Set-VizConfigMap {
+    param(
+        [string]$Name,
+        [string]$FileKey,
+        [string]$FilePath
+    )
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $yamlLines = & kubectl --namespace platform create configmap $Name "--from-file=$FileKey=$FilePath" --dry-run=client -o yaml
+        $createExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    if ($createExitCode -ne 0) {
+        throw "kubectl create configmap failed for $Name (exit code $createExitCode)."
+    }
+
+    $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("viz-configmap-" + $Name + "-" + [guid]::NewGuid().ToString('N') + '.yaml')
+    try {
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllLines($tempFile, [string[]]$yamlLines, $utf8NoBom)
+        Invoke-KubectlChecked -Arguments @('apply', '-f', $tempFile) -FailureMessage ("kubectl apply failed for ConfigMap {0}" -f $Name)
+    }
+    finally {
+        Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -126,6 +164,30 @@ Write-Host ("Using kubectl context: {0}" -f ((@($contextLines) -join ' ').Trim()
 Write-Host 'Creating/updating Kubernetes secrets from the .env file...'
 & $secretsScript -EnvFile $envPath
 
+if (-not $DataOnly) {
+    $vizDataDir = Resolve-RepoPath -Path 'ml/visualization/data'
+    $vizConfigMaps = @(
+        @{ Name = 'ml-viz-pca'; File = 'pca.json' }
+        @{ Name = 'ml-viz-tsne'; File = 'tsne.json' }
+        @{ Name = 'ml-viz-umap'; File = 'umap.json' }
+    )
+    if (Test-Path -LiteralPath $vizDataDir) {
+        foreach ($viz in $vizConfigMaps) {
+            $vizFile = Join-Path $vizDataDir $viz.File
+            if (Test-Path -LiteralPath $vizFile) {
+                Write-Host ("Applying visualization ConfigMap {0} from {1}..." -f $viz.Name, $viz.File)
+                Set-VizConfigMap -Name $viz.Name -FileKey $viz.File -FilePath $vizFile
+            }
+            else {
+                Write-Host ("Skipping ConfigMap {0}: {1} not found." -f $viz.Name, $vizFile)
+            }
+        }
+    }
+    else {
+        Write-Host ("Visualization data directory not found ({0}); skipping /viz ConfigMaps." -f $vizDataDir)
+    }
+}
+
 Write-Host "Applying Kustomize overlay: $overlayPath"
 Invoke-KubectlChecked -Arguments @('apply', '-k', $overlayPath) -FailureMessage 'kubectl apply -k failed'
 
@@ -151,6 +213,26 @@ foreach ($step in $waitSteps) {
 Write-Host ''
 Write-Host '=== Data layer status (namespace: data) ==='
 Invoke-KubectlChecked -Arguments @('-n', 'data', 'get', 'pods,pvc,svc') -FailureMessage 'kubectl get status failed'
+
+if (-not $DataOnly) {
+    $platformDeployments = @(
+        'auth-service',
+        'customer-service',
+        'transaction-service',
+        'risk-service',
+        'notification-service',
+        'audit-service',
+        'ml-serving'
+    )
+    foreach ($deployment in $platformDeployments) {
+        Write-Host ("Waiting for Deployment {0}..." -f $deployment)
+        Invoke-KubectlChecked -Arguments @('-n', 'platform', 'rollout', 'status', ("deployment/{0}" -f $deployment), '--timeout=300s') -FailureMessage ("Timed out or failed waiting for Deployment {0}" -f $deployment)
+    }
+
+    Write-Host ''
+    Write-Host '=== Platform status (namespace: platform) ==='
+    Invoke-KubectlChecked -Arguments @('-n', 'platform', 'get', 'pods,svc,hpa,ingress') -FailureMessage 'kubectl get platform status failed'
+}
 
 Write-Host ''
 Write-Host '=== Port-forward commands (run in separate terminals) ==='

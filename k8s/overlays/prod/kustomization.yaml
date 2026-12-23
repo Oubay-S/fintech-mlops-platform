@@ -1,0 +1,204 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base/namespaces
+  - ../../base/data
+  - ../../base/platform
+  - ../../ingress
+  - pdb.yaml
+
+labels:
+  - pairs:
+      environment: prod
+    includeSelectors: false
+
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      namespace: platform
+      name: auth-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: auth-service
+                app.kubernetes.io/component: backend
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: auth-service
+                      app.kubernetes.io/component: backend
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      namespace: platform
+      name: customer-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: customer-service
+                app.kubernetes.io/component: backend
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: customer-service
+                      app.kubernetes.io/component: backend
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      namespace: platform
+      name: transaction-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: transaction-service
+                app.kubernetes.io/component: backend
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: transaction-service
+                      app.kubernetes.io/component: backend
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      namespace: platform
+      name: risk-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: risk-service
+                app.kubernetes.io/component: backend
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: risk-service
+                      app.kubernetes.io/component: backend
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      namespace: platform
+      name: ml-serving
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: ml-serving
+                app.kubernetes.io/component: ml-serving
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: ml-serving
+                      app.kubernetes.io/component: ml-serving
+  - target:
+      version: v1
+      kind: ConfigMap
+      namespace: platform
+      name: platform-config
+    patch: |-
+      - op: replace
+        path: /data/APP_SECURITY_COOKIE_SECURE
+        value: "true"
+      - op: replace
+        path: /data/APP_SECURITY_TRUST_PROXY_HEADERS
+        value: "true"
+  - target:
+      group: networking.k8s.io
+      version: v1
+      kind: Ingress
+      namespace: platform
+      name: fintech-ingress
+    patch: |-
+      - op: add
+        path: /metadata/annotations/nginx.ingress.kubernetes.io~1ssl-redirect
+        value: "true"
+      - op: add
+        path: /spec/tls
+        value:
+          - hosts:
+              - fintech.local
+            secretName: fintech-tls
