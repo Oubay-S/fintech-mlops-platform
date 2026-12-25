@@ -22,3 +22,35 @@ vulnerabilities:
       usage in services/** (JSON @RestController APIs only).
       Re-evaluate on every Boot 3.5.x bump and drop as soon as a 6.2.x fix ships.
     expired_at: 2027-02-01
+
+  - id: CVE-2026-59313
+    statement: >-
+      spring-webmvc 6.2.19 (managed by Spring Boot 3.5.16) - CRLF injection in
+      Spring MVC functional web framework SSE streams (RouterFunction /
+      ServerResponse.sse()). Fixed publicly only in Spring Framework 7.0.9
+      (Boot 4.x), outside the plan's Boot 3.5.x target. Not reachable: zero
+      RouterFunction/ServerResponse.sse()/SseEmitter usage in services/**
+      (JSON @RestController APIs only).
+      Re-evaluate on every Boot 3.5.x bump and drop as soon as a 6.2.x fix ships.
+    expired_at: 2027-02-01
+
+  - id: CVE-2026-47892
+    statement: >-
+      spring-webflux 6.2.19 (managed by Spring Boot 3.5.16) - header predicate
+      bypass in WebFlux functional endpoints. Fixed publicly only in Spring
+      Framework 7.0.9 (Boot 4.x), outside the plan's Boot 3.5.x target. Not
+      reachable: zero WebFlux functional endpoints (RouterFunction) in
+      services/** (api-gateway uses declarative YAML routes only).
+      Re-evaluate on every Boot 3.5.x bump and drop as soon as a 6.2.x fix ships.
+    expired_at: 2027-02-01
+
+  - id: CVE-2026-59414
+    statement: >-
+      spring-boot-autoconfigure / spring-boot-actuator-autoconfigure 3.5.16 -
+      authorization bypass in EndpointRequest/PathRequest matchers with trailing
+      slashes. No patched OSS Spring Boot 3.5.x release is available on Maven
+      Central (3.5.18 returns 404). Not reachable: zero EndpointRequest or
+      PathRequest usage in services/** (explicit string requestMatchers and
+      pathMatchers only).
+      Re-evaluate on every Boot 3.5.x bump and drop once a patched release ships.
+    expired_at: 2027-02-01

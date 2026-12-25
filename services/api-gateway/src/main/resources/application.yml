@@ -1,0 +1,76 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: api-gateway
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: ${APP_GATEWAY_CONNECT_TIMEOUT_MS:1000}
+            response-timeout: ${APP_GATEWAY_RESPONSE_TIMEOUT:5s}
+          routes:
+            - id: auth-service
+              uri: ${APP_AUTH_URL:http://localhost:8081}
+              predicates:
+                - Path=/auth/**,/admin/users/**,/.well-known/jwks.json
+            - id: customer-service
+              uri: ${APP_CUSTOMER_URL:http://localhost:8082}
+              predicates:
+                - Path=/customers/**
+            - id: transaction-service
+              uri: ${APP_TRANSACTION_URL:http://localhost:8083}
+              predicates:
+                - Path=/wallet/**,/transfers/**,/payment-requests/**,/admin/wallets/**,/admin/ledger/**
+            - id: risk-service
+              uri: ${APP_RISK_URL:http://localhost:8084}
+              predicates:
+                - Path=/risk/**
+            - id: notification-service
+              uri: ${APP_NOTIFICATION_URL:http://localhost:8085}
+              predicates:
+                - Path=/notifications/**
+            - id: audit-service
+              uri: ${APP_AUDIT_URL:http://localhost:8086}
+              predicates:
+                - Path=/audit/**
+
+app:
+  jwt:
+    jwk-set-uri: ${APP_JWT_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+    issuer: ${APP_JWT_ISSUER:fintech-auth-service}
+    audience: ${APP_JWT_AUDIENCE:fintech-platform}
+  gateway:
+    strip-api-v1-prefix: ${APP_GATEWAY_STRIP_API_V1_PREFIX:true}
+    trust-proxy-headers: ${APP_GATEWAY_TRUST_PROXY_HEADERS:false}
+    rate-limit:
+      enabled: ${APP_GATEWAY_RATE_LIMIT_ENABLED:true}
+      max-buckets: ${APP_GATEWAY_RATE_LIMIT_MAX_BUCKETS:10000}
+      login-per-minute: ${APP_RATE_LIMIT_LOGIN_PER_MIN:5}
+      register-per-hour: ${APP_RATE_LIMIT_REGISTER_PER_HOUR:3}
+      forgot-password-per-hour: ${APP_RATE_LIMIT_FORGOT_PASSWORD_PER_HOUR:3}
+      lookup-per-minute: ${APP_RATE_LIMIT_LOOKUP_PER_MIN:10}
+      payment-requests-per-minute: ${APP_RATE_LIMIT_PAYMENT_REQUESTS_PER_MIN:5}
+      default-per-minute: ${APP_RATE_LIMIT_DEFAULT_PER_MIN:200}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState
+  metrics:
+    tags:
+      service: ${spring.application.name}

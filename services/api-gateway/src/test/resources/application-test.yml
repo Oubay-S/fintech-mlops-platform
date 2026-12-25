@@ -1,0 +1,26 @@
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 1000
+            response-timeout: 5s
+
+app:
+  jwt:
+    jwk-set-uri: http://localhost:8081/.well-known/jwks.json
+    issuer: fintech-auth-test
+    audience: fintech-platform-test
+  gateway:
+    strip-api-v1-prefix: true
+    trust-proxy-headers: false
+    rate-limit:
+      enabled: true
+      max-buckets: 1000
+      login-per-minute: 5
+      register-per-hour: 3
+      forgot-password-per-hour: 3
+      lookup-per-minute: 10
+      payment-requests-per-minute: 5
+      default-per-minute: 200
