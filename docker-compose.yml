@@ -183,10 +183,67 @@ services:
   # ============================================================================
   # Application profile (`--profile app`)
   # ============================================================================
-  # api-gateway (:8080) and frontend (:3000) are added once Role 1/Role 2
-  # deliver their Dockerfiles and application code (issues #1, #55). Until then
-  # this profile exposes the six delivered Spring services and ml-serving
-  # directly on their ports.
+  # api-gateway (:8080) is the public entrance (`/api/v1/**` preserved, no
+  # rewrite). The six Spring services and ml-serving remain reachable directly
+  # on their ports for local debugging. frontend (:3000) is added once Role 2
+  # PR #55 is merged.
+
+  api-gateway:
+    profiles: ["app"]
+    build:
+      context: ./services
+      dockerfile: ../infra/docker/services/Dockerfile
+      args:
+        SERVICE: api-gateway
+        SERVICE_PORT: 8080
+    image: fintech-api-gateway:latest
+    container_name: fintech-api-gateway
+    environment:
+      SERVER_SHUTDOWN: graceful
+      SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 30s
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE: livenessState
+      # api-gateway has no database: never include `db` in readiness.
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState
+      APP_JWT_JWK_SET_URI: http://auth-service:8081/.well-known/jwks.json
+      APP_JWT_ISSUER: fintech-auth-service
+      APP_JWT_AUDIENCE: fintech-platform
+      APP_AUTH_URL: http://auth-service:8081
+      APP_CUSTOMER_URL: http://customer-service:8082
+      APP_TRANSACTION_URL: http://transaction-service:8083
+      APP_RISK_URL: http://risk-service:8084
+      APP_NOTIFICATION_URL: http://notification-service:8085
+      APP_AUDIT_URL: http://audit-service:8086
+      APP_GATEWAY_STRIP_API_V1_PREFIX: "true"
+      APP_GATEWAY_TRUST_PROXY_HEADERS: "false"
+      APP_GATEWAY_RATE_LIMIT_ENABLED: ${APP_GATEWAY_RATE_LIMIT_ENABLED:-true}
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      customer-service:
+        condition: service_started
+      transaction-service:
+        condition: service_started
+      risk-service:
+        condition: service_started
+      notification-service:
+        condition: service_started
+      audit-service:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    stop_grace_period: 40s
+    restart: unless-stopped
 
   auth-service:
     profiles: ["app"]
