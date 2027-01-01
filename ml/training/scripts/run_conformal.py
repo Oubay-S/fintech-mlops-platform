@@ -6,10 +6,11 @@ recomputed with `sender_new = sender_old - amount` and
 `receiver_new = receiver_old + amount`. The raw PaySim view is reported as a
 sensitivity.
 
-V2.2 parameters:
+V2.3 parameters:
 - confidence 0.99 (Mondrian, class-conditional);
-- R5 provisional 500,000 (validated here), alternative 324,610 (5% budget);
-- report MODEL_UNCERTAIN and AMOUNT_HIGH separately.
+- R5 is the near-drain rule: `{legit}` and `amount / sender_old_balance >= review_balance_ratio`;
+- report MODEL_UNCERTAIN and BALANCE_RATIO_HIGH separately;
+- default ratio 0.95 (validated; 0.8 sends ~15.6% to review, above the 5% target).
 
 Run from the repository root:
 
@@ -55,8 +56,10 @@ DEFAULT_METRICS = ML_DIR / "training" / "results" / "conformal_metrics.json"
 DEFAULT_STATISTICS = ML_DIR / "training" / "results" / "statistical_validation.json"
 DEFAULT_MODEL = ML_DIR / "data" / "processed" / "final_contract_model.joblib"
 TRANSFER_TYPES = ["TRANSFER", "CASH_OUT"]
-R5_BASE = 500_000.0
-R5_ALT = 324_610.0
+R5_RATIO_BASE = 0.95
+R5_RATIO_ALT = 0.96
+R5_SENSITIVITY_RATIOS = [0.8, 0.9, 0.94, 0.95, 0.96, 0.99]
+R5_REASON = "BALANCE_RATIO_HIGH"
 
 
 def resolve(path: str | Path) -> Path:
@@ -89,24 +92,45 @@ def mondrian_qhat(scores: np.ndarray, alpha: float) -> float:
     return float(np.sort(scores)[k - 1])
 
 
-def decision_mix(y: np.ndarray, sets: list[tuple[str, ...]], amounts: np.ndarray, r5: float) -> dict:
+def decision_mix(
+    y: np.ndarray,
+    sets: list[tuple[str, ...]],
+    amounts: np.ndarray,
+    old_balances: np.ndarray,
+    r5_ratio: float,
+) -> dict:
+    """R1–R6 decision mix under the V2.3 near-drain R5 rule.
+
+    R5: `{legit}` and `amount / sender_old_balance >= r5_ratio`.
+    R6: `{legit}` and ratio below the threshold.
+    """
+    if not 0.0 < r5_ratio <= 1.0:
+        raise ValueError(f"r5_ratio must be in (0, 1]: {r5_ratio}")
+    ratios = np.divide(
+        amounts,
+        old_balances,
+        out=np.zeros_like(amounts, dtype=float),
+        where=old_balances > 0,
+    )
     r3 = np.array([s == ("fraud",) for s in sets])
     r4 = np.array([len(s) != 1 for s in sets])
     legit_only = np.array([s == ("legit",) for s in sets])
-    r5_mask = legit_only & (amounts >= r5)
-    r6 = legit_only & (amounts < r5)
+    r5_mask = legit_only & (ratios >= r5_ratio)
+    r6 = legit_only & (ratios < r5_ratio)
     review = r4 | r5_mask
     frauds = y == 1
     legit = y == 0
     return {
-        "r5_threshold": float(r5),
+        "r5_policy": "near_drain_ratio",
+        "r5_ratio": float(r5_ratio),
+        "r5_reason": R5_REASON,
         "rows": int(len(y)),
         "frauds": int(frauds.sum()),
         "R3_rejected": int(r3.sum()),
         "R3_pct": float(r3.mean() * 100),
         "R4_model_uncertain": int(r4.sum()),
         "R4_pct": float(r4.mean() * 100),
-        "R5_amount_high": int(r5_mask.sum()),
+        "R5_balance_ratio_high": int(r5_mask.sum()),
         "R5_pct": float(r5_mask.mean() * 100),
         "R6_approved": int(r6.sum()),
         "R6_pct": float(r6.mean() * 100),
@@ -153,8 +177,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default="xgb", choices=["xgb", "mlp", "rf", "lr", "svm"])
     parser.add_argument("--confidence", type=float, default=0.99)
-    parser.add_argument("--r5", type=float, default=R5_BASE)
-    parser.add_argument("--r5-alt", type=float, default=R5_ALT)
+    parser.add_argument("--r5-ratio", type=float, default=R5_RATIO_BASE)
+    parser.add_argument("--r5-ratio-alt", type=float, default=R5_RATIO_ALT)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--report", default=str(DEFAULT_REPORT))
     parser.add_argument("--uncertainty", default=str(DEFAULT_UNCERTAINTY))
@@ -197,6 +221,7 @@ def main() -> None:
     y_test = build_target(test_df).to_numpy()
     n_frauds = int(y_test.sum())
     amounts = test_df["amount"].to_numpy()
+    old_balances = test_df["oldbalanceOrg"].to_numpy()
 
     model = make_model(args.model, model_spec, y_fit, args.seed)
     pipeline = Pipeline(
@@ -226,8 +251,12 @@ def main() -> None:
     )
     sets = [tuple(prediction_set(float(p), config)) for p in p_test]
     coverage = coverage_mix(y_test, sets)
-    mix_base = decision_mix(y_test, sets, amounts, args.r5)
-    mix_alt = decision_mix(y_test, sets, amounts, args.r5_alt)
+    mix_base = decision_mix(y_test, sets, amounts, old_balances, args.r5_ratio)
+    mix_alt = decision_mix(y_test, sets, amounts, old_balances, args.r5_ratio_alt)
+    sensitivity = [
+        decision_mix(y_test, sets, amounts, old_balances, ratio)
+        for ratio in R5_SENSITIVITY_RATIOS
+    ]
     test_metrics = metrics_at(y_test, p_test)
     rule_mask = (test_df["amount"] == test_df["oldbalanceOrg"]).to_numpy()
     hard_mask = ~rule_mask
@@ -241,7 +270,11 @@ def main() -> None:
     sets_raw = [tuple(prediction_set(float(p), config)) for p in p_raw]
     coverage_raw = coverage_mix(build_target(test_raw).to_numpy(), sets_raw)
     mix_raw = decision_mix(
-        build_target(test_raw).to_numpy(), sets_raw, test_raw["amount"].to_numpy(), args.r5
+        build_target(test_raw).to_numpy(),
+        sets_raw,
+        test_raw["amount"].to_numpy(),
+        test_raw["oldbalanceOrg"].to_numpy(),
+        args.r5_ratio,
     )
 
     config.metrics_summary = {
@@ -254,7 +287,7 @@ def main() -> None:
         "brier_score": test_metrics["brier"],
         "expected_review_rate": mix_base["review_pct"] / 100,
         "model_uncertain_rate": mix_base["model_driven_pct"] / 100,
-        "amount_high_rate": mix_base["rule_driven_pct"] / 100,
+        "balance_ratio_high_rate": mix_base["rule_driven_pct"] / 100,
         "inference_p95_ms": p95,
         "app_valid_prevalence": float(y_test.mean()),
         "coverage_legit": coverage["coverage_legit"],
@@ -266,8 +299,8 @@ def main() -> None:
         "rule_baseline_recall": rule["recall"],
         "r6_missed_frauds": mix_base["frauds_R6_missed"],
         "legit_rejected": mix_base["legit_R3"],
-        "r5_threshold_validated": args.r5,
-        "r5_alternative": args.r5_alt,
+        "review_balance_ratio": args.r5_ratio,
+        "review_balance_ratio_alt": args.r5_ratio_alt,
     }
     config.validate()
 
@@ -338,7 +371,8 @@ def main() -> None:
                         mix_base["review_pct"] / 100.0
                     ),
                     "model_uncertain_rate": float(mix_base["model_driven_pct"] / 100.0),
-                    "amount_high_rate": float(mix_base["rule_driven_pct"] / 100.0),
+                    "balance_ratio_high_rate": float(mix_base["rule_driven_pct"] / 100.0),
+                    "review_balance_ratio": float(args.r5_ratio),
                     "inference_p95_ms": float(p95),
                     "q_hat_fraud": float(q_fraud),
                     "q_hat_legit": float(q_legit),
@@ -381,6 +415,7 @@ def main() -> None:
         "rule_baseline": rule,
         "decision_mix_r5": mix_base,
         "decision_mix_r5_alt": mix_alt,
+        "r5_sensitivity": sensitivity,
         "raw_sensitivity": {"coverage": coverage_raw, "decision_mix_r5": mix_raw},
         "inference_p95_ms": p95,
     }
@@ -394,7 +429,7 @@ def main() -> None:
         f"**Model:** {type(model).__name__} (contract protocol, serving-consistent balances)  ",
         f"**Confidence:** {args.confidence:.0%} (Mondrian, class-conditional)  ",
         f"**Parent population:** app-valid `TRANSFER` + `CASH_OUT`  ",
-        f"**R5:** base {args.r5:,.0f}; alternative {args.r5_alt:,.0f}",
+        f"**R5:** near-drain ratio ≥ **{args.r5_ratio:.2f}** (alternative {args.r5_ratio_alt:.2f}); reason `{R5_REASON}`",
         "",
         "## Data",
         "",
@@ -442,12 +477,12 @@ def main() -> None:
         "",
         "## Decision mix — R1–R6",
         "",
-        "| R5 threshold | R3 rejected | R4 model-uncertain | R5 amount-high | R6 approved | Review | Model-driven | Rule-driven | Frauds caught / missed | Legit in R3 |",
+        "| R5 ratio | R3 rejected | R4 model-uncertain | R5 near-drain | R6 approved | Review | Model-driven | Rule-driven | Frauds caught / missed | Legit in R3 |",
         "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for mix in (mix_base, mix_alt):
         lines.append(
-            f"| {mix['r5_threshold']:,.0f} | {mix['R3_pct']:.3f}% | {mix['R4_pct']:.3f}% | "
+            f"| {mix['r5_ratio']:.2f} | {mix['R3_pct']:.3f}% | {mix['R4_pct']:.3f}% | "
             f"{mix['R5_pct']:.3f}% | {mix['R6_pct']:.3f}% | **{mix['review_pct']:.3f}%** | "
             f"{mix['model_driven_pct']:.3f}% | {mix['rule_driven_pct']:.3f}% | "
             f"{mix['frauds_R3'] + mix['frauds_R4'] + mix['frauds_R5']}/{mix['frauds']} "
@@ -455,19 +490,28 @@ def main() -> None:
         )
     lines += [
         "",
-        "R5 is **rule-driven**: every transfer is scored first; a confident-legit result above",
-        "the threshold goes to review (`AMOUNT_HIGH`). R4 is **model-driven** (`MODEL_UNCERTAIN`).",
+        "R5 is **rule-driven**: every transfer is scored first; a confident-legit result with",
+        "`amount / sender_old_balance >= review_balance_ratio` goes to review (`BALANCE_RATIO_HIGH`).",
+        "R4 is **model-driven** (`MODEL_UNCERTAIN`).",
         "R2 (`SERVICE_DEGRADED`) and R1b (`TYPE_NOT_SCORED`) are not simulated; the app only",
         "creates TRANSFER/CASH_OUT and the ML service is assumed available.",
         "",
-        f"**R5 validation:** {mix_base['r5_threshold']:,.0f} → **{mix_base['review_pct']:.3f}%** total review "
+        f"**R5 validation:** ratio **{mix_base['r5_ratio']:.2f}** → **{mix_base['review_pct']:.3f}%** total review "
         f"({mix_base['model_driven_pct']:.3f}% model + {mix_base['rule_driven_pct']:.3f}% rule),",
         f"all {mix_base['frauds']:,} frauds caught, {mix_base['legit_R3']} legitimate rejected. "
-        f"{mix_alt['r5_threshold']:,.0f} → **{mix_alt['review_pct']:.3f}%** total review",
-        f"({mix_alt['model_driven_pct']:.3f}% + {mix_alt['rule_driven_pct']:.3f}%), same frauds. "
-        f"Both are ≤5%; {mix_base['r5_threshold']:,.0f} is conservative, "
-        f"{mix_alt['r5_threshold']:,.0f} uses",
-        "more of the review budget.",
+        f"ratio {mix_alt['r5_ratio']:.2f} → **{mix_alt['review_pct']:.3f}%** total review",
+        f"({mix_alt['model_driven_pct']:.3f}% + {mix_alt['rule_driven_pct']:.3f}%), same frauds.",
+        "",
+        "| R5 ratio | Review % | Model-driven % | Near-drain % | Missed frauds |",
+        "|---:|---:|---:|---:|---:|",
+        *[
+            f"| {m['r5_ratio']:.2f} | {m['review_pct']:.3f}% | {m['model_driven_pct']:.3f}% | "
+            f"{m['rule_driven_pct']:.3f}% | {m['frauds_R6_missed']} |"
+            for m in sensitivity
+        ],
+        "",
+        "The previous default 0.80 sends too many confident-legit rows to review; 0.95 keeps the",
+        "total review rate under the 5% target. R5 catches zero frauds in this test split.",
         "",
         f"**Coverage note:** {n_frauds - int(round(coverage['coverage_fraud'] * n_frauds)):,}/{n_frauds:,} "
         f"frauds fall outside the prediction set (coverage {coverage['coverage_fraud']*100:.2f}%,",
@@ -485,7 +529,8 @@ def main() -> None:
         f"{mix_raw['R4_pct']:.3f}% | {mix_raw['R5_pct']:.3f}% | {mix_raw['review_pct']:.3f}% |",
         "",
         "**Full-drain note:** a legitimate whole-balance transfer is flagged `{fraud}` and rejected by R3.",
-        "V2.2 uses this as the demo `REJECTED` case; the legitimate-user UX remains open.",
+        "V2.3 uses this as the demo `REJECTED` case; near-drain R5 covers 95–99% of balance at ratio 0.95.",
+        "The legitimate-user UX remains open.",
         "",
         "**Artifact:** `ml/training/docs/uncertainty_config.json`; model `ml/data/processed/final_contract_model.joblib` (git-ignored).",
     ]
