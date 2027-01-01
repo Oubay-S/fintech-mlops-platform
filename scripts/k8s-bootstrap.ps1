@@ -101,7 +101,9 @@ function Set-VizConfigMap {
     try {
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllLines($tempFile, [string[]]$yamlLines, $utf8NoBom)
-        Invoke-KubectlChecked -Arguments @('apply', '-f', $tempFile) -FailureMessage ("kubectl apply failed for ConfigMap {0}" -f $Name)
+        # Server-side apply avoids the 256 KiB limit on the client-side
+        # last-applied-configuration annotation: the /viz/* JSON files are ~370 KiB each.
+        Invoke-KubectlChecked -Arguments @('apply', '--server-side', '--force-conflicts', '-f', $tempFile) -FailureMessage ("kubectl apply --server-side failed for ConfigMap {0}" -f $Name)
     }
     finally {
         Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
@@ -242,6 +244,7 @@ Write-Host '  kubectl -n data port-forward svc/minio 9000:9000 9001:9001'
 Write-Host '  kubectl -n data port-forward svc/rabbitmq 5672:5672 15672:15672'
 Write-Host '  kubectl -n data port-forward svc/mailpit 1025:1025 8025:8025'
 Write-Host '  kubectl -n data port-forward svc/mlflow 5000:5000'
+Write-Host '  kubectl -n platform port-forward svc/api-gateway 8080:8080'
 if ($StartMinikube) {
     Write-Host ''
     Write-Host 'Remember to stop Minikube when done: minikube stop'

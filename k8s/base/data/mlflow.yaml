@@ -64,6 +64,7 @@ spec:
               exec mlflow server \
                 --host 0.0.0.0 \
                 --port 5000 \
+                --workers 2 \
                 --backend-store-uri "$backend_store_uri" \
                 --default-artifact-root "$artifact_root"
           ports:
@@ -140,7 +141,7 @@ spec:
               memory: 256Mi
             limits:
               cpu: 500m
-              memory: 512Mi
+              memory: 768Mi
           volumeMounts:
             - name: tmp
               mountPath: /tmp
