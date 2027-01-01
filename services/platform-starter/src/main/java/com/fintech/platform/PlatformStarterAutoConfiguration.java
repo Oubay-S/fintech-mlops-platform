@@ -56,9 +56,10 @@ public class PlatformStarterAutoConfiguration {
     }
 
     /**
-     * Resource server security filter chain and service token provider.
+     * Resource server security filter chain and service token provider (Servlet services only).
      */
     @Configuration(proxyBeanMethods = false)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     @ConditionalOnClass(SecurityFilterChain.class)
     @Import({PlatformSecurityConfig.class, ServiceTokenProvider.class})
     static class SecurityConfiguration {
