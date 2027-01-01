@@ -34,6 +34,11 @@
 
 .PARAMETER JwtPublicKeyFile
     Optional path to an X.509 public key PEM file.
+
+.PARAMETER AllowGuestRabbitMq
+    Allow RABBITMQ_USER=guest in the Kubernetes Secret. Disabled by default
+    because RabbitMQ rejects the built-in `guest` user on remote (network)
+    connections in Kubernetes.
 #>
 [CmdletBinding()]
 param(
@@ -42,7 +47,8 @@ param(
     [string]$NamespaceData = 'data',
     [string]$NamespacePlatform = 'platform',
     [string]$JwtPrivateKeyFile = '',
-    [string]$JwtPublicKeyFile = ''
+    [string]$JwtPublicKeyFile = '',
+    [switch]$AllowGuestRabbitMq
 )
 
 Set-StrictMode -Version Latest
@@ -401,6 +407,12 @@ if ($postgresDb -ne 'fintech') {
     Write-Warning "POSTGRES_DB is '$postgresDb' in the environment file, but the ConfigMap data-config (k8s/base/data/configmap.yaml) keeps 'fintech' for the PostgreSQL StatefulSet. Update data-config if another database name is intended."
 }
 
+$rabbitmqUser = Get-ConfigValue -Name 'RABBITMQ_USER' -Default 'fintech'
+$rabbitmqPassword = Get-ConfigValue -Name 'RABBITMQ_PASSWORD' -Default 'changeme_rabbitmq'
+if ($rabbitmqUser -eq 'guest' -and -not $AllowGuestRabbitMq) {
+    throw "RABBITMQ_USER=guest is rejected: RabbitMQ forbids the built-in 'guest' user on remote (network) connections in Kubernetes. Set a non-guest user in .env (e.g. RABBITMQ_USER=fintech with RABBITMQ_PASSWORD=<secret>), or pass -AllowGuestRabbitMq explicitly for local-only clusters if you really need it."
+}
+
 if (-not $DryRun) {
     $kubectlCommand = Get-Command kubectl -ErrorAction SilentlyContinue
     if ($null -eq $kubectlCommand) {
@@ -455,8 +467,8 @@ try {
     }
 
     $rabbitmqSecret = [ordered]@{
-        RABBITMQ_DEFAULT_USER = Get-ConfigValue -Name 'RABBITMQ_USER' -Default 'guest'
-        RABBITMQ_DEFAULT_PASS = Get-ConfigValue -Name 'RABBITMQ_PASSWORD' -Default 'guest'
+        RABBITMQ_DEFAULT_USER = $rabbitmqUser
+        RABBITMQ_DEFAULT_PASS = $rabbitmqPassword
     }
 
     $platformDbSecret = [ordered]@{
@@ -472,8 +484,8 @@ try {
         INTERNAL_API_KEY                                  = Get-ConfigValue -Name 'INTERNAL_API_KEY' -Default 'changeme_ml_internal_key'
         APP_SERVICE_CLIENT_TRANSACTION_SERVICE_SECRET     = Get-ConfigValue -Name 'APP_SERVICE_CLIENT_TRANSACTION_SERVICE_SECRET' -Default 'changeme_transaction_service_secret'
         APP_SERVICE_CLIENT_RISK_SERVICE_SECRET            = Get-ConfigValue -Name 'APP_SERVICE_CLIENT_RISK_SERVICE_SECRET' -Default 'changeme_risk_service_secret'
-        RABBITMQ_USER                                     = Get-ConfigValue -Name 'RABBITMQ_USER' -Default 'guest'
-        RABBITMQ_PASSWORD                                 = Get-ConfigValue -Name 'RABBITMQ_PASSWORD' -Default 'guest'
+        RABBITMQ_USER                                     = $rabbitmqUser
+        RABBITMQ_PASSWORD                                 = $rabbitmqPassword
         AWS_ACCESS_KEY_ID                                 = Get-ConfigValue -Name 'AWS_ACCESS_KEY_ID' -Default (Get-ConfigValue -Name 'MINIO_ROOT_USER' -Default 'minioadmin')
         AWS_SECRET_ACCESS_KEY                             = Get-ConfigValue -Name 'AWS_SECRET_ACCESS_KEY' -Default (Get-ConfigValue -Name 'MINIO_ROOT_PASSWORD' -Default 'changeme_minio')
     }

@@ -437,6 +437,7 @@ services:
       APP_SERVICE_TOKEN_CLIENT_SECRET: ${APP_SERVICE_CLIENT_RISK_SERVICE_SECRET:-changeme_risk_service_secret}
       ML_SERVING_URL: http://ml-serving:8000
       ML_INTERNAL_API_KEY: ${INTERNAL_API_KEY:-changeme_ml_internal_key}
+      RISK_REVIEW_MAX_OPEN: ${RISK_REVIEW_MAX_OPEN:-500}
     ports:
       - "${RISK_PORT:-8084}:8084"
     depends_on:
