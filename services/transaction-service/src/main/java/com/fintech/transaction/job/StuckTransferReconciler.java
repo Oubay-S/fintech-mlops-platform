@@ -30,6 +30,9 @@ public class StuckTransferReconciler {
     @Value("${app.reconciler.stuck-after-seconds:120}")
     private long stuckAfterSeconds;
 
+    @Value("${app.reconciler.pending-review-retry-seconds:120}")
+    private long pendingReviewRetrySeconds;
+
     public StuckTransferReconciler(StuckTransferClaimService claimService,
                                    WalletRepository walletRepository,
                                    RiskClient riskClient,
@@ -42,45 +45,65 @@ public class StuckTransferReconciler {
 
     @Scheduled(fixedDelayString = "${app.reconciler.interval-ms:30000}")
     public void reconcileStuckTransfers() {
-        Instant threshold = Instant.now().minus(stuckAfterSeconds, ChronoUnit.SECONDS);
-        List<Transfer> stuckTransfers = claimService.claimStuckTransfers(threshold, 50);
+        Instant processingThreshold = Instant.now().minus(stuckAfterSeconds, ChronoUnit.SECONDS);
+        List<Transfer> stuckTransfers = claimService.claimStuckTransfers(processingThreshold, 50);
 
-        if (stuckTransfers.isEmpty()) {
-            return;
+        if (!stuckTransfers.isEmpty()) {
+            log.info("Found {} stuck transfer(s) in PROCESSING state older than {}s. Reconciling...",
+                    stuckTransfers.size(), stuckAfterSeconds);
+            for (Transfer transfer : stuckTransfers) {
+                reconcileSingle(transfer, false);
+            }
         }
 
-        log.info("Found {} stuck transfer(s) in PROCESSING state older than {}s. Reconciling...",
-                stuckTransfers.size(), stuckAfterSeconds);
-
-        for (Transfer transfer : stuckTransfers) {
-            try {
-                var senderWalletOpt = walletRepository.findByUserId(transfer.getSenderId());
-                var receiverWalletOpt = walletRepository.findByUserId(transfer.getReceiverId());
-                BigDecimal senderBal = senderWalletOpt.map(w -> w.getBalance()).orElse(BigDecimal.ZERO);
-                BigDecimal receiverBal = receiverWalletOpt.map(w -> w.getBalance()).orElse(BigDecimal.ZERO);
-                String senderStatus = senderWalletOpt.map(w -> w.getOwnerStatus() != null ? w.getOwnerStatus().name() : null).orElse(null);
-                String receiverStatus = receiverWalletOpt.map(w -> w.getOwnerStatus() != null ? w.getOwnerStatus().name() : null).orElse(null);
-
-                DecisionRequest request = new DecisionRequest(
-                        transfer.getId(),
-                        transfer.getSenderId(),
-                        transfer.getReceiverId(),
-                        transfer.getAmount(),
-                        transfer.getType().name(),
-                        senderBal,
-                        senderBal.subtract(transfer.getAmount()),
-                        receiverBal,
-                        receiverBal.add(transfer.getAmount()),
-                        senderStatus,
-                        receiverStatus
-                );
-
-                DecisionResponse decision = riskClient.evaluateTransfer(request);
-                transferService.executeTx2(transfer.getId(), decision);
-                log.info("Successfully reconciled stuck transfer {}", transfer.getId());
-            } catch (Exception e) {
-                log.error("Failed to reconcile stuck transfer {}: {}", transfer.getId(), e.getMessage());
+        // Also re-submit degraded PENDING_REVIEW transfers in case Risk decided APPROVED/REJECTED after caller timeout
+        // or never received the original request (preventing indefinite holds without a review case).
+        Instant pendingThreshold = Instant.now().minus(pendingReviewRetrySeconds, ChronoUnit.SECONDS);
+        List<Transfer> stuckPending = claimService.claimStuckDegradedPendingReviews(pendingThreshold, 50);
+        if (!stuckPending.isEmpty()) {
+            log.info("Found {} degraded PENDING_REVIEW transfer(s) older than {}s. Reconciling with risk-service...",
+                    stuckPending.size(), pendingReviewRetrySeconds);
+            for (Transfer transfer : stuckPending) {
+                reconcileSingle(transfer, true);
             }
+        }
+    }
+
+    private void reconcileSingle(Transfer transfer, boolean alreadyPendingReview) {
+        try {
+            var senderWalletOpt = walletRepository.findByUserId(transfer.getSenderId());
+            var receiverWalletOpt = walletRepository.findByUserId(transfer.getReceiverId());
+            BigDecimal senderBal = senderWalletOpt.map(w -> w.getBalance()).orElse(BigDecimal.ZERO);
+            BigDecimal receiverBal = receiverWalletOpt.map(w -> w.getBalance()).orElse(BigDecimal.ZERO);
+            String senderStatus = senderWalletOpt.map(w -> w.getOwnerStatus() != null ? w.getOwnerStatus().name() : null).orElse(null);
+            String receiverStatus = receiverWalletOpt.map(w -> w.getOwnerStatus() != null ? w.getOwnerStatus().name() : null).orElse(null);
+
+            DecisionRequest request = new DecisionRequest(
+                    transfer.getId(),
+                    transfer.getSenderId(),
+                    transfer.getReceiverId(),
+                    transfer.getAmount(),
+                    transfer.getType().name(),
+                    senderBal,
+                    senderBal.subtract(transfer.getAmount()),
+                    receiverBal,
+                    receiverBal.add(transfer.getAmount()),
+                    senderStatus,
+                    receiverStatus
+            );
+
+            DecisionResponse decision = riskClient.evaluateTransfer(request);
+            // Avoid re-emitting duplicate review_queued events when Risk is still degraded and the transfer is already PENDING_REVIEW
+            if (alreadyPendingReview
+                    && "PENDING_REVIEW".equalsIgnoreCase(decision.decision())
+                    && decision.degraded()) {
+                log.debug("Degraded PENDING_REVIEW transfer {} still awaiting Risk recovery", transfer.getId());
+                return;
+            }
+            transferService.executeTx2(transfer.getId(), decision);
+            log.info("Successfully reconciled transfer {} (decision={})", transfer.getId(), decision.decision());
+        } catch (Exception e) {
+            log.error("Failed to reconcile transfer {}: {}", transfer.getId(), e.getMessage());
         }
     }
 }

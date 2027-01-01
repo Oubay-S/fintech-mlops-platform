@@ -108,6 +108,32 @@ class RiskClientTest {
                 .isEqualTo(1.0);
     }
 
+    @Test
+    @DisplayName("Returns REJECTED/SYSTEM_ERROR on 503 review-queue backpressure so Tx1 hold is cleanly released")
+    void testServiceUnavailableReleasesHold() throws IOException {
+        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext("/internal/decisions", exchange -> {
+            exchange.getResponseHeaders().add("Retry-After", "30");
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+        });
+        server.start();
+
+        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
+        RiskClient client = new RiskClient(
+                new RestTemplateBuilder(),
+                "http://localhost:" + server.getAddress().getPort(),
+                beanFactory.getBeanProvider(ServiceTokenProvider.class),
+                beanFactory.getBeanProvider(TransactionMetrics.class)
+        );
+
+        DecisionResponse response = client.evaluateTransfer(sampleRequest());
+
+        assertThat(response.decision()).isEqualTo("REJECTED");
+        assertThat(response.reasonCode()).isEqualTo("SYSTEM_ERROR");
+        assertThat(response.degraded()).isTrue();
+    }
+
     private DecisionRequest sampleRequest() {
         return new DecisionRequest(
                 UUID.randomUUID(),

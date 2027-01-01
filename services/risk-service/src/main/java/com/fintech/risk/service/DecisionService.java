@@ -1,12 +1,17 @@
 package com.fintech.risk.service;
 
+import com.fintech.platform.error.BusinessException;
+import com.fintech.platform.error.ErrorCode;
 import com.fintech.risk.domain.Decision;
+import com.fintech.risk.domain.ReviewCaseStatus;
 import com.fintech.risk.domain.RiskDecisionType;
 import com.fintech.risk.dto.DecisionRequest;
 import com.fintech.risk.dto.DecisionResponse;
 import com.fintech.risk.dto.MlPredictResponse;
 import com.fintech.risk.metrics.RiskMetrics;
 import com.fintech.risk.repository.DecisionRepository;
+import com.fintech.risk.repository.ReviewCaseRepository;
+import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -16,6 +21,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -26,8 +32,28 @@ import java.util.Optional;
 public class DecisionService {
 
     private static final Logger log = LoggerFactory.getLogger(DecisionService.class);
+    private static final List<ReviewCaseStatus> ACTIVE_STATUSES = List.of(ReviewCaseStatus.OPEN, ReviewCaseStatus.CLAIMED);
+
+    /**
+     * Raised when the analyst review queue reaches {@code app.risk.review.max-open}.
+     * Mapped to HTTP 503 with {@code Retry-After} so {@code transaction-service}
+     * cleanly releases the Tx1 hold instead of leaving funds stuck.
+     */
+    public static class ReviewQueueFullException extends BusinessException {
+        private final long retryAfterSeconds;
+
+        public ReviewQueueFullException(long retryAfterSeconds, String detail) {
+            super(ErrorCode.TEMPORARILY_UNAVAILABLE, detail);
+            this.retryAfterSeconds = Math.max(1L, retryAfterSeconds);
+        }
+
+        public long getRetryAfterSeconds() {
+            return retryAfterSeconds;
+        }
+    }
 
     private final DecisionRepository decisionRepository;
+    private final ReviewCaseRepository reviewCaseRepository;
     private final MlServingClient mlServingClient;
     private final EvidenceEnrichmentClient enrichmentClient;
     private final DecisionTxService decisionTxService;
@@ -36,12 +62,30 @@ public class DecisionService {
     @Value("${app.risk.policy.review-balance-ratio:}")
     private String reviewBalanceRatioRaw;
 
+    @Value("${app.risk.review.max-open:0}")
+    private long maxOpenCases;
+
+    @Value("${app.risk.review.retry-after-seconds:30}")
+    private long retryAfterSeconds = 30;
+
+    private BigDecimal cachedReviewBalanceRatio;
+
     public DecisionService(DecisionRepository decisionRepository,
                            MlServingClient mlServingClient,
                            EvidenceEnrichmentClient enrichmentClient,
                            DecisionTxService decisionTxService,
                            RiskMetrics riskMetrics) {
+        this(decisionRepository, null, mlServingClient, enrichmentClient, decisionTxService, riskMetrics);
+    }
+
+    public DecisionService(DecisionRepository decisionRepository,
+                           ReviewCaseRepository reviewCaseRepository,
+                           MlServingClient mlServingClient,
+                           EvidenceEnrichmentClient enrichmentClient,
+                           DecisionTxService decisionTxService,
+                           RiskMetrics riskMetrics) {
         this.decisionRepository = decisionRepository;
+        this.reviewCaseRepository = reviewCaseRepository;
         this.mlServingClient = mlServingClient;
         this.enrichmentClient = enrichmentClient;
         this.decisionTxService = decisionTxService;
@@ -50,12 +94,22 @@ public class DecisionService {
 
     @Autowired
     public DecisionService(DecisionRepository decisionRepository,
+                           ObjectProvider<ReviewCaseRepository> reviewCaseRepositoryProvider,
                            MlServingClient mlServingClient,
                            EvidenceEnrichmentClient enrichmentClient,
                            DecisionTxService decisionTxService,
                            ObjectProvider<RiskMetrics> riskMetricsProvider) {
-        this(decisionRepository, mlServingClient, enrichmentClient, decisionTxService,
+        this(decisionRepository,
+                reviewCaseRepositoryProvider != null ? reviewCaseRepositoryProvider.getIfAvailable() : null,
+                mlServingClient,
+                enrichmentClient,
+                decisionTxService,
                 riskMetricsProvider != null ? riskMetricsProvider.getIfAvailable() : null);
+    }
+
+    @PostConstruct
+    void initPolicyThreshold() {
+        this.cachedReviewBalanceRatio = parseOptionalThreshold(reviewBalanceRatioRaw);
     }
 
     public DecisionResponse evaluate(DecisionRequest request) {
@@ -67,7 +121,7 @@ public class DecisionService {
             return DecisionResponse.from(existing.get());
         }
 
-        BigDecimal reviewBalanceRatio = parseOptionalThreshold(reviewBalanceRatioRaw);
+        BigDecimal reviewBalanceRatio = this.cachedReviewBalanceRatio;
         BigDecimal balanceRatio = DecisionPolicyEvaluator.computeBalanceRatio(
                 request.amount(), request.senderOldBalance()
         );
@@ -93,7 +147,22 @@ public class DecisionService {
             }
         }
 
-        // 4. Build lightweight base snapshot with ZERO synchronous HTTP calls so POST /internal/decisions
+        // 4. Backpressure check (Plan V2.3 §11.7 Should): refuse NEW PENDING_REVIEW decisions with 503 + Retry-After
+        // when the open/claimed analyst queue reaches max-open (0 = disabled). Never affects APPROVED/REJECTED or replays.
+        if (policyResult.decision() == RiskDecisionType.PENDING_REVIEW
+                && maxOpenCases > 0 && reviewCaseRepository != null) {
+            long openCount = reviewCaseRepository.countByStatusIn(ACTIVE_STATUSES);
+            if (openCount >= maxOpenCases) {
+                log.warn("Review queue backpressure triggered for transfer {} (open={}, maxOpen={}); returning 503",
+                        request.transferId(), openCount, maxOpenCases);
+                throw new ReviewQueueFullException(
+                        retryAfterSeconds,
+                        "Review queue is temporarily full (" + openCount + "/" + maxOpenCases + "); please retry later"
+                );
+            }
+        }
+
+        // 5. Build lightweight base snapshot with ZERO synchronous HTTP calls so POST /internal/decisions
         // stays strictly within the §17.4 latency budget. Party profiles/activity are enriched lazily on first view.
         EvidenceEnrichmentClient.SnapshotResult snapshot = null;
         if (policyResult.decision() == RiskDecisionType.PENDING_REVIEW) {
@@ -109,7 +178,7 @@ public class DecisionService {
             );
         }
 
-        // 5. Persist decision + optional review case + outbox events atomically
+        // 6. Persist decision + optional review case + outbox events atomically
         try {
             Decision saved = decisionTxService.persistDecisionAndOptionalCase(
                     request, policyResult, mlResponse, snapshot

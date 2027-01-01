@@ -51,7 +51,7 @@ import java.util.function.Supplier;
  * <ul>
  *   <li>6-field frozen PaySim contract (no derived features sent)</li>
  *   <li>Fresh UUID {@code request_id} echoed back and validated</li>
- *   <li>500ms connect / 1500ms read timeout (configurable)</li>
+ *   <li>400ms connect / 1000ms read timeout (configurable; retry included <= 1.5s budget per Plan V2.3 §17.4)</li>
  *   <li>1 retry strictly on connect errors or 5xx (never on read timeout or 4xx)</li>
  *   <li>Circuit breaker (window 20, 50% failure / slow > 1s, 10s open, 3 half-open calls)</li>
  *   <li>Bulkhead (max 25 concurrent calls, fail-fast to R2)</li>
@@ -83,8 +83,8 @@ public class MlServingClient {
     public MlServingClient(
             @Value("${app.ml.url:http://localhost:8000}") String mlUrl,
             @Value("${app.ml.internal-api-key:}") String internalApiKey,
-            @Value("${app.ml.connect-timeout-ms:500}") int connectTimeoutMs,
-            @Value("${app.ml.read-timeout-ms:1500}") int readTimeoutMs,
+            @Value("${app.ml.connect-timeout-ms:400}") int connectTimeoutMs,
+            @Value("${app.ml.read-timeout-ms:1000}") int readTimeoutMs,
             @Value("${app.ml.viz-cache-ttl-seconds:300}") long vizCacheTtlSeconds,
             @Value("${app.ml.resilience.sliding-window-size:20}") int slidingWindowSize,
             @Value("${app.ml.resilience.minimum-number-of-calls:20}") int minimumNumberOfCalls,

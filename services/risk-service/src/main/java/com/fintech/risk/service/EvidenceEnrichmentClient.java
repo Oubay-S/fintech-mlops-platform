@@ -86,20 +86,6 @@ public class EvidenceEnrichmentClient {
         return new SnapshotResult(toJson(root), true);
     }
 
-    public SnapshotResult buildSnapshot(UUID transferId,
-                                        UUID senderId,
-                                        UUID receiverId,
-                                        BigDecimal amount,
-                                        String transferType,
-                                        BigDecimal balanceRatio,
-                                        DecisionPolicyEvaluator.PolicyResult policyResult,
-                                        MlPredictResponse mlResponse) {
-        ObjectNode root = createBaseNode(transferId, senderId, receiverId, amount, transferType, balanceRatio, policyResult, mlResponse);
-        boolean partial = populatePartyEvidence(root, senderId, receiverId);
-        root.put("enrichedAt", Instant.now().toString());
-        return new SnapshotResult(toJson(root), partial);
-    }
-
     private ObjectNode createBaseNode(UUID transferId,
                                       UUID senderId,
                                       UUID receiverId,
