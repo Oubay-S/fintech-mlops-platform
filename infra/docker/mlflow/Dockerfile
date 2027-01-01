@@ -18,6 +18,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir \
       "mlflow==3.19.0" \
       "pyarrow==26.0.1" \
+      "numpy==2.2.6" \
       "gunicorn==25.3.0" \
       "psycopg2-binary==2.9.13" \
       "boto3==1.35.90" \

@@ -1,7 +1,9 @@
 # ML dependencies — Role 4 (PaySim)
 # Pinned to the ML Serving container versions (Python 3.11) so the MLflow
 # artifact deserializes with the same sklearn/xgboost ABI.
-numpy==1.26.4
+# NumPy 2.2.x is required by pyarrow 26.0.1 (CVE-2026-111497 fix); the
+# training-serving golden parity tests pass with numpy 2.2.6.
+numpy==2.2.6
 pandas==2.2.3
 scipy==1.14.1
 scikit-learn==1.6.1
