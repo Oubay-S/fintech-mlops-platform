@@ -239,7 +239,7 @@ first (the conformal command fails fast if it is missing):
 ```bash
 python -m ml.training.scripts.run_statistics   # writes results/statistical_validation.json
 python -m ml.training.scripts.run_conformal \
-  --model xgb --confidence 0.99 --r5 500000 --r5-alt 324610 \
+  --model xgb --confidence 0.99 --r5-ratio 0.95 --r5-ratio-alt 0.96 \
   --log-mlflow --mlflow-tracking-uri http://<team-mlflow>:5000
 ```
 
@@ -367,9 +367,8 @@ endpoint downsample.
 3. Confirmation that the six parity cases pass in the Role 5 environment.
 4. Cluster access + gateway rate-limit configuration for the Locust runs, or a
    decision to run the first load test against the local Docker stack.
-5. The final R5 threshold and full-drain policy (see
-   `TEAM_DECISIONS_ROLE4.md`), because both change the expected review share
-   used in the load-test assertions.
+5. The full-drain product policy (still open); R5 is the V2.3 near-drain
+   ratio 0.95, validated in `ml/training/docs/conformal_decision_report.md`.
 
 Until (1)–(3), Role 4 will not claim the serving integration is complete.
 
@@ -404,7 +403,7 @@ already compatible.
 ```bash
 # regenerate the champion + config (team MLflow)
 python -m ml.training.scripts.run_conformal \
-  --model xgb --confidence 0.99 --r5 500000 --r5-alt 324610 \
+  --model xgb --confidence 0.99 --r5-ratio 0.95 --r5-ratio-alt 0.96 \
   --log-mlflow --mlflow-tracking-uri "$MLFLOW_TRACKING_URI"
 
 # rebuild the handoff package after a model/config change

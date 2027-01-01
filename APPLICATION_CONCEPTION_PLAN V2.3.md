@@ -698,7 +698,7 @@ Rules are evaluated **in order**; the first match wins. `policy_version` is stor
 
 R1b is a **defensive rule**: the application only creates `TRANSFER` and `CASH_OUT`, so it normally never fires.
 
-**Near-drain rule (R5).** Every transfer is scored by the model first. If the model is confident the transaction is legitimate but the transfer takes a large share of the sender's balance (`amount ÷ sender_old_balance ≥ risk.policy.review-balance-ratio`, default 0.8), the transfer still goes to human review (`BALANCE_RATIO_HIGH`). A full drain is already rejected by R3, and an uncertain result already goes to review (R4), so R5 only catches transfers of roughly 80–99% of the balance that the model approves. The ratio uses the same `sender_old_balance` that the model receives, so Risk needs no extra call. The property is optional: if it is unset, the rule is off. It flags unusual behaviour for the account, not exposure, so the report must call it a near-drain rule. These cases are **rule-driven, not model-driven**, and the report must say so. They also guarantee that the analyst queue is exercised even when the model is very sharp. Because the ratio depends on wallet state, the review rate rises as a wallet empties: Locust amounts must be defined as a **distribution of ratios** (most well below 30%, a small share above the threshold) and wallets topped up between scenarios, otherwise the queue floods.
+**Near-drain rule (R5).** Every transfer is scored by the model first. If the model is confident the transaction is legitimate but the transfer takes a large share of the sender's balance (`amount ÷ sender_old_balance ≥ risk.policy.review-balance-ratio`, default 0.95), the transfer still goes to human review (`BALANCE_RATIO_HIGH`). A full drain is already rejected by R3, and an uncertain result already goes to review (R4), so R5 only catches transfers of roughly 95–99% of the balance that the model approves. The ratio uses the same `sender_old_balance` that the model receives, so Risk needs no extra call. The property is optional: if it is unset, the rule is off. It flags unusual behaviour for the account, not exposure, so the report must call it a near-drain rule. These cases are **rule-driven, not model-driven**, and the report must say so. They also guarantee that the analyst queue is exercised even when the model is very sharp. Because the ratio depends on wallet state, the review rate rises as a wallet empties: Locust amounts must be defined as a **distribution of ratios** (most well below 30%, a small share above the threshold) and wallets topped up between scenarios, otherwise the queue floods.
 
 ML Serving may return an `action` field. It is treated as a **suggestion only**. The Risk service owns the final decision.
 
@@ -1976,7 +1976,7 @@ JSON on stdout with `timestamp`, `level`, `service`, `correlationId`, `userId` (
 
 **Mandatory concurrency test:** 50 parallel transfers among 3 wallets, then assert I1–I3 and `balance ≥ 0`.
 **Coverage target:** at least 70% on the domain packages of `transaction` and `risk` (SonarQube gate), not a global percentage.
-**Outcome triggers for demos and E2E tests** (to confirm with the stub first, then with the real model): `APPROVED` is a transfer well below 80% of the sender's balance; `REJECTED` is a transfer of the whole balance to a new receiver (the drain pattern); `PENDING_REVIEW` is a transfer of about 85% of the balance that the model approves, or any transfer while the ML stub is stopped (R2).
+**Outcome triggers for demos and E2E tests** (to confirm with the stub first, then with the real model): `APPROVED` is a transfer well below 95% of the sender's balance; `REJECTED` is a transfer of the whole balance to a new receiver (the drain pattern); `PENDING_REVIEW` is a transfer of about 97% of the balance that the model approves, or any transfer while the ML stub is stopped (R2).
 **Test utilities:** a small ML stub service that mimics the `/predict` contract, a seed tool, and a simulator that replays PaySim-like traffic through the **public API** (never directly into the databases).
 
 ---
@@ -2017,11 +2017,11 @@ This section states what the application **needs from** and **provides to** each
 
 | The application provides | The application needs |
 |---|---|
-| The **frozen inference contract**: `type`, `amount`, `sender_old_balance`, `sender_new_balance`, `receiver_old_balance`, `receiver_new_balance` (section 17.1). Derived features are computed inside ML Serving. Receiver wallet age and activity counts exist only in the analyst case snapshot, not in `/predict`. | Confirmation that the contract is final **by 25 Oct**, and a check that the model does not depend on PaySim receiver-balance quirks (the application always sends consistent balances) |
+| The **frozen inference contract**: `type`, `amount`, `sender_old_balance`, `sender_new_balance`, `receiver_old_balance`, `receiver_new_balance` (section 17.1). Derived features are computed inside ML Serving. Receiver wallet age and activity counts exist only in the analyst case snapshot, not in `/predict`. | Confirmation that the contract is final **by 29 Oct** (v1.2 frozen), and a check that the model does not depend on PaySim receiver-balance quirks (the application always sends consistent balances) |
 | The decision policy (section 11.7) so evaluation can be done at the **decision** level, not only per sample | The conformal prediction-set definition (confidence level and calibration set) |
 | The review-rate metric as a first-class target | A **target review rate** recommendation (for example no more than 5% of traffic): an unusable review queue invalidates the system |
 | | Visualisation artifacts: JSON for PCA, t-SNE, UMAP (about 5,000–10,000 sampled points with coordinates, true label, predicted label, uncertainty flag, a few feature values) |
-| | Validation of the balance-ratio threshold used by rule R5 (default 0.8) against the in-scope ratio distribution, so that a small, controlled share of traffic goes to review |
+| | Validation of the balance-ratio threshold used by rule R5 (default 0.95) against the in-scope ratio distribution, so that a small, controlled share of traffic goes to review |
 | | The model-driven review rate (reason `MODEL_UNCERTAIN`) reported separately from rule-driven reviews (`BALANCE_RATIO_HIGH`) |
 | | Locust scenarios: normal, high, overload, recovery |
 | | **Primary metrics reported on the `TRANSFER` + `CASH_OUT` subset** (the traffic the application serves), with all-types results as secondary. The decision to keep the other types is explained in the report. |
@@ -2051,7 +2051,7 @@ The frontend consumes the OpenAPI specs and the error model in section 19. After
 | Contract | Owner | Consumers | Frozen by |
 |---|---|---|---|
 | Dataset (**PaySim**, confirmed) | ML Training | All roles | Done |
-| Feature list for inference | ML Training | Risk, ML Serving | 25 Oct |
+| Feature list for inference | ML Training | Risk, ML Serving | 29 Oct (v1.2 frozen) |
 | OpenAPI v1 for all Spring services | Backend | Frontend, DevOps/MLOps, ML Training (Locust) | 1 Nov |
 | `/predict` schema | ML Serving with Backend | Risk | 1 Nov |
 | Metric catalog | Backend (application metrics), DevOps/MLOps (infrastructure) | Dashboards and alerts | 15 Nov |
