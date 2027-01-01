@@ -47,6 +47,10 @@ public class RiskMetrics {
         Gauge.builder("fintech_review_case_oldest_age_seconds", oldestOpenCaseAgeSeconds, AtomicLong::get)
                 .description("Age in seconds of the oldest open or claimed review case")
                 .register(meterRegistry);
+
+        Counter.builder("fintech_review_backpressure_rejections_total")
+                .description("Total number of new PENDING_REVIEW decisions rejected with HTTP 503 due to max-open cap")
+                .register(meterRegistry);
     }
 
     /**
@@ -87,6 +91,16 @@ public class RiskMetrics {
         Counter.builder("fintech_review_decisions_total")
                 .description("Total number of resolved review cases by resolution type")
                 .tag("resolution", resolution.name())
+                .register(meterRegistry)
+                .increment();
+    }
+
+    /**
+     * Records a new PENDING_REVIEW decision rejected with HTTP 503 due to review queue backpressure.
+     */
+    public void recordBackpressureRejection() {
+        Counter.builder("fintech_review_backpressure_rejections_total")
+                .description("Total number of new PENDING_REVIEW decisions rejected with HTTP 503 due to max-open cap")
                 .register(meterRegistry)
                 .increment();
     }

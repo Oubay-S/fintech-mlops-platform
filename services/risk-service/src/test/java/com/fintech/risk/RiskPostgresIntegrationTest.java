@@ -14,8 +14,10 @@ import com.fintech.risk.repository.DecisionRepository;
 import com.fintech.risk.repository.ReviewCaseRepository;
 import com.fintech.risk.repository.ReviewOutcomeOutboxRepository;
 import com.fintech.risk.service.DecisionService;
+import com.fintech.risk.service.DecisionTxService;
 import com.fintech.risk.service.EvidenceEnrichmentClient;
 import com.fintech.risk.service.MlServingClient;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -91,6 +93,9 @@ class RiskPostgresIntegrationTest {
 
     @Autowired
     private DecisionService decisionService;
+
+    @Autowired
+    private DecisionTxService decisionTxService;
 
     @Autowired
     private DecisionRepository decisionRepository;
@@ -246,5 +251,69 @@ class RiskPostgresIntegrationTest {
         assertThat(reloadedClaim.getStatus()).isEqualTo(ReviewCaseStatus.OPEN);
         assertThat(reloadedClaim.getClaimedBy()).isNull();
         assertThat(reloadedClaim.getClaimedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("PostgreSQL advisory lock enforces max-open atomically under concurrent PENDING_REVIEW requests")
+    void testConcurrentMaxOpenCapEnforcedAtomically() throws Exception {
+        ReflectionTestUtils.setField(decisionService, "maxOpenCases", 2L);
+        ReflectionTestUtils.setField(decisionTxService, "maxOpenCases", 2L);
+
+        when(mlServingClient.predict(any())).thenReturn(new MlPredictResponse(
+                "1.0", UUID.randomUUID(), "HUMAN_REVIEW", 0.45,
+                new MlPredictResponse.UncertaintyEstimate("mondrian_conformal", 0.99, List.of("legit", "fraud"), 0.85),
+                new MlPredictResponse.ModelRef("fraud-detector", "1", "Production", "production"),
+                List.of(), 5.0
+        ));
+
+        int totalThreads = 6;
+        ExecutorService pool = Executors.newFixedThreadPool(totalThreads);
+        CountDownLatch ready = new CountDownLatch(totalThreads);
+        CountDownLatch start = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger accepted = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger rejected = new java.util.concurrent.atomic.AtomicInteger();
+
+        try {
+            List<Future<Void>> futures = java.util.stream.IntStream.range(0, totalThreads)
+                    .mapToObj(i -> pool.<Void>submit(() -> {
+                        DecisionRequest req = new DecisionRequest(
+                                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                                new BigDecimal("500.00"), "TRANSFER",
+                                new BigDecimal("10000.00"), new BigDecimal("9500.00"),
+                                new BigDecimal("100.00"), new BigDecimal("600.00")
+                        );
+                        ready.countDown();
+                        try {
+                            start.await(5, TimeUnit.SECONDS);
+                            DecisionResponse resp = decisionService.evaluate(req);
+                            if ("PENDING_REVIEW".equals(resp.decision())) {
+                                accepted.incrementAndGet();
+                            }
+                        } catch (DecisionService.ReviewQueueFullException ex) {
+                            rejected.incrementAndGet();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new RuntimeException(e);
+                        }
+                        return null;
+                    }))
+                    .toList();
+
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            for (Future<?> f : futures) {
+                f.get(15, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdown();
+            pool.awaitTermination(5, TimeUnit.SECONDS);
+            ReflectionTestUtils.setField(decisionService, "maxOpenCases", 500L);
+            ReflectionTestUtils.setField(decisionTxService, "maxOpenCases", 500L);
+        }
+
+        assertThat(accepted.get()).isEqualTo(2);
+        assertThat(rejected.get()).isEqualTo(4);
+        assertThat(reviewCaseRepository.count()).isEqualTo(2L);
+        assertThat(decisionRepository.count()).isEqualTo(2L);
     }
 }

@@ -71,8 +71,8 @@ app:
       # Optional near-drain rule R5 (amount / sender_old_balance >= threshold). Blank/unset disables R5.
       review-balance-ratio: ${RISK_POLICY_REVIEW_BALANCE_RATIO:0.95}
     review:
-      # Backpressure cap on OPEN + CLAIMED cases; 0 disables (returns 503 + Retry-After when exceeded)
-      max-open: ${RISK_REVIEW_MAX_OPEN:0}
+      # Backpressure cap on OPEN + CLAIMED cases; 500 matches Compose/K8s (0 disables, e.g. load-test comparisons)
+      max-open: ${RISK_REVIEW_MAX_OPEN:500}
       retry-after-seconds: ${RISK_REVIEW_RETRY_AFTER_SECONDS:30}
       expiry-hours: ${RISK_REVIEW_EXPIRY_HOURS:24}
       claim-expiry-minutes: ${RISK_REVIEW_CLAIM_EXPIRY_MINUTES:15}
