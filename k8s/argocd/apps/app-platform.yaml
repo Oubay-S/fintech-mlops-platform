@@ -26,10 +26,10 @@ spec:
       - CreateNamespace=true
       - ServerSideApply=true
       - RespectIgnoreDifferences=true
-    # HPA owns the effective replica count; never fight it on sync.
-    ignoreDifferences:
-      - group: apps
-        kind: Deployment
-        jsonPointers:
-          - /spec/replicas
+  # HPA owns the effective replica count; never fight it on sync.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas
   revisionHistoryLimit: 5

@@ -26,13 +26,13 @@ spec:
       - CreateNamespace=true
       - ServerSideApply=true
       - RespectIgnoreDifferences=true
-    # postgres-init, minio-init and mlflow-seed are immutable batch/v1 Jobs;
-    # ignore their template/selector diffs so an existing completed Job keeps
-    # app-data Synced/Healthy instead of failing an immutable update.
-    ignoreDifferences:
-      - group: batch
-        kind: Job
-        jsonPointers:
-          - /spec/template
-          - /spec/selector
+  # postgres-init, minio-init and mlflow-seed are immutable batch/v1 Jobs;
+  # ignore their template/selector diffs so an existing completed Job keeps
+  # app-data Synced/Healthy instead of failing an immutable update.
+  ignoreDifferences:
+    - group: batch
+      kind: Job
+      jsonPointers:
+        - /spec/template
+        - /spec/selector
   revisionHistoryLimit: 5
