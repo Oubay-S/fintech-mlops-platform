@@ -73,8 +73,14 @@ public class StuckTransferReconciler {
         try {
             var senderWalletOpt = walletRepository.findByUserId(transfer.getSenderId());
             var receiverWalletOpt = walletRepository.findByUserId(transfer.getReceiverId());
-            BigDecimal senderBal = senderWalletOpt.map(w -> w.getBalance()).orElse(BigDecimal.ZERO);
-            BigDecimal receiverBal = receiverWalletOpt.map(w -> w.getBalance()).orElse(BigDecimal.ZERO);
+            // Prefer pre-hold balance snapshots captured in Tx1 so concurrent transfers never skew ML features/R5 ratio.
+            // Falls back to current wallet balance only for legacy rows created before V3 migration.
+            BigDecimal senderBal = transfer.getSenderOldBalance() != null
+                    ? transfer.getSenderOldBalance()
+                    : senderWalletOpt.map(w -> w.getBalance()).orElse(BigDecimal.ZERO);
+            BigDecimal receiverBal = transfer.getReceiverOldBalance() != null
+                    ? transfer.getReceiverOldBalance()
+                    : receiverWalletOpt.map(w -> w.getBalance()).orElse(BigDecimal.ZERO);
             String senderStatus = senderWalletOpt.map(w -> w.getOwnerStatus() != null ? w.getOwnerStatus().name() : null).orElse(null);
             String receiverStatus = receiverWalletOpt.map(w -> w.getOwnerStatus() != null ? w.getOwnerStatus().name() : null).orElse(null);
 
@@ -93,11 +99,13 @@ public class StuckTransferReconciler {
             );
 
             DecisionResponse decision = riskClient.evaluateTransfer(request);
-            // Avoid re-emitting duplicate review_queued events when Risk is still degraded and the transfer is already PENDING_REVIEW
+            // Once Risk persists a degraded PENDING_REVIEW decision + review_cases row, its lifecycle is resolved
+            // by analyst action or ReviewCaseExpiryJob (REJECT_EXPIRED) via /review-outcome, not by re-running ML.
+            // Skip duplicate review_queued events while Risk still returns that cached degraded decision.
             if (alreadyPendingReview
                     && "PENDING_REVIEW".equalsIgnoreCase(decision.decision())
                     && decision.degraded()) {
-                log.debug("Degraded PENDING_REVIEW transfer {} still awaiting Risk recovery", transfer.getId());
+                log.debug("Degraded PENDING_REVIEW transfer {} still awaiting analyst resolution or expiry", transfer.getId());
                 return;
             }
             transferService.executeTx2(transfer.getId(), decision);

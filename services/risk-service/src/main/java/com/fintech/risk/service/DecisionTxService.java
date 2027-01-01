@@ -14,6 +14,9 @@ import com.fintech.risk.dto.MlPredictResponse;
 import com.fintech.risk.dto.RiskEvents;
 import com.fintech.risk.repository.DecisionRepository;
 import com.fintech.risk.repository.ReviewCaseRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.hibernate.Session;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -23,26 +26,49 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
  * Persists a {@link Decision}, optional {@link ReviewCase}, and associated transactional
  * outbox events in a single short DB transaction — strictly AFTER all HTTP calls
  * (ML Serving & evidence enrichment) have completed.
+ *
+ * <p>When {@code app.risk.review.max-open > 0} and the decision is {@code PENDING_REVIEW},
+ * a transaction-scoped PostgreSQL advisory lock serializes the active-count check and insert
+ * across all replicas so concurrent requests cannot overshoot the cap.
  */
 @Service
 public class DecisionTxService {
+
+    /**
+     * Arbitrary fixed 64-bit advisory lock key for serializing review-queue backpressure checks.
+     */
+    static final long REVIEW_QUEUE_LOCK_KEY = 790_057L;
+    private static final List<ReviewCaseStatus> ACTIVE_STATUSES = List.of(ReviewCaseStatus.OPEN, ReviewCaseStatus.CLAIMED);
 
     private final DecisionRepository decisionRepository;
     private final ReviewCaseRepository reviewCaseRepository;
     private final OutboxService outboxService;
     private final ObjectMapper objectMapper;
 
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    private volatile Boolean isPostgres;
+
     @Value("${app.risk.policy.version:v2.3}")
     private String policyVersion = "v2.3";
 
     @Value("${app.risk.review.expiry-hours:24}")
     private long reviewExpiryHours = 24;
+
+    @Value("${app.risk.review.max-open:500}")
+    private long maxOpenCases = 500;
+
+    @Value("${app.risk.review.retry-after-seconds:30}")
+    private long retryAfterSeconds = 30;
 
     public DecisionTxService(DecisionRepository decisionRepository,
                              ReviewCaseRepository reviewCaseRepository,
@@ -59,6 +85,25 @@ public class DecisionTxService {
                                                    DecisionPolicyEvaluator.PolicyResult policyResult,
                                                    MlPredictResponse mlResponse,
                                                    EvidenceEnrichmentClient.SnapshotResult snapshot) {
+        // Enforce max-open atomically inside the write transaction for NEW PENDING_REVIEW decisions.
+        if (policyResult.decision() == RiskDecisionType.PENDING_REVIEW && maxOpenCases > 0) {
+            acquireReviewQueueLockIfPostgres();
+
+            // If a concurrent duplicate transferId committed while waiting on the lock, return it instead of 503.
+            Optional<Decision> existing = decisionRepository.findBySubjectId(request.transferId());
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+
+            long openCount = reviewCaseRepository.countByStatusIn(ACTIVE_STATUSES);
+            if (openCount >= maxOpenCases) {
+                throw new DecisionService.ReviewQueueFullException(
+                        retryAfterSeconds,
+                        "Review queue is temporarily full (" + openCount + "/" + maxOpenCases + "); please retry later"
+                );
+            }
+        }
+
         Instant now = Instant.now();
 
         Decision decision = new Decision();
@@ -167,6 +212,35 @@ public class DecisionTxService {
         }
 
         return decision;
+    }
+
+    private void acquireReviewQueueLockIfPostgres() {
+        if (entityManager == null) {
+            return;
+        }
+        Boolean pg = this.isPostgres;
+        if (pg == null) {
+            pg = detectPostgres();
+            this.isPostgres = pg;
+        }
+        if (pg) {
+            entityManager.createNativeQuery("SELECT pg_advisory_xact_lock(:key)")
+                    .setParameter("key", REVIEW_QUEUE_LOCK_KEY)
+                    .getSingleResult();
+        }
+    }
+
+    private boolean detectPostgres() {
+        try {
+            Session session = entityManager.unwrap(Session.class);
+            Boolean detected = session.doReturningWork(conn -> {
+                String product = conn.getMetaData().getDatabaseProductName();
+                return product != null && product.toLowerCase().contains("postgresql");
+            });
+            return Boolean.TRUE.equals(detected);
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     private String toJson(Object value) {

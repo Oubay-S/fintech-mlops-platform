@@ -82,8 +82,17 @@ public class RiskClient {
                 return response.getBody();
             }
         } catch (HttpServerErrorException.ServiceUnavailable e) {
-            log.warn("Risk service review queue backpressure (503) for transfer {}: releasing Tx1 hold as REJECTED/SYSTEM_ERROR",
-                    request.transferId());
+            String retryAfter = e.getResponseHeaders() != null
+                    ? e.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER)
+                    : null;
+            TransactionMetrics metrics = metricsProvider != null ? metricsProvider.getIfAvailable() : null;
+            if (metrics != null) {
+                metrics.recordRiskBackpressure();
+            }
+            // V2.3 backpressure contract: never hold sender funds waiting for Retry-After (30s >> 3s budget).
+            // Release Tx1 hold cleanly as REJECTED/SYSTEM_ERROR; clients retry as a new transfer with a fresh key.
+            log.warn("Risk service review queue backpressure (503, Retry-After={}) for transfer {}: releasing Tx1 hold as REJECTED/SYSTEM_ERROR",
+                    retryAfter != null ? retryAfter + "s" : "unspecified", request.transferId());
             return new DecisionResponse(
                     "REJECTED",
                     "SYSTEM_ERROR",

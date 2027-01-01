@@ -23,6 +23,9 @@ public class TransactionMetrics {
 
     public TransactionMetrics(MeterRegistry meterRegistry) {
         this.meterRegistry = meterRegistry;
+        Counter.builder("fintech_risk_backpressure_total")
+                .description("Total number of transfer decisions rejected by risk-service 503 backpressure (hold released)")
+                .register(meterRegistry);
     }
 
     /**
@@ -73,6 +76,16 @@ public class TransactionMetrics {
         Counter.builder("fintech_risk_auth_failures_total")
                 .description("Total number of 401/403 auth failures calling risk-service")
                 .tag("status", httpStatus)
+                .register(meterRegistry)
+                .increment();
+    }
+
+    /**
+     * Records a 503 review-queue backpressure refusal from risk-service (Tx1 hold released as REJECTED/SYSTEM_ERROR).
+     */
+    public void recordRiskBackpressure() {
+        Counter.builder("fintech_risk_backpressure_total")
+                .description("Total number of transfer decisions rejected by risk-service 503 backpressure (hold released)")
                 .register(meterRegistry)
                 .increment();
     }

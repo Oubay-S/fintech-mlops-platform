@@ -62,7 +62,7 @@ public class DecisionService {
     @Value("${app.risk.policy.review-balance-ratio:}")
     private String reviewBalanceRatioRaw;
 
-    @Value("${app.risk.review.max-open:0}")
+    @Value("${app.risk.review.max-open:500}")
     private long maxOpenCases;
 
     @Value("${app.risk.review.retry-after-seconds:30}")
@@ -147,12 +147,20 @@ public class DecisionService {
             }
         }
 
-        // 4. Backpressure check (Plan V2.3 §11.7 Should): refuse NEW PENDING_REVIEW decisions with 503 + Retry-After
-        // when the open/claimed analyst queue reaches max-open (0 = disabled). Never affects APPROVED/REJECTED or replays.
+        // 4. Fast-path lock-free backpressure check (Plan V2.3 §11.7 Should): refuse NEW PENDING_REVIEW decisions
+        // early when the queue is already full so we don't acquire the advisory lock under overload.
+        // The authoritative serialized check runs atomically inside DecisionTxService.persistDecisionAndOptionalCase.
         if (policyResult.decision() == RiskDecisionType.PENDING_REVIEW
                 && maxOpenCases > 0 && reviewCaseRepository != null) {
             long openCount = reviewCaseRepository.countByStatusIn(ACTIVE_STATUSES);
             if (openCount >= maxOpenCases) {
+                Optional<Decision> raced = decisionRepository.findBySubjectId(request.transferId());
+                if (raced.isPresent()) {
+                    return DecisionResponse.from(raced.get());
+                }
+                if (riskMetrics != null) {
+                    riskMetrics.recordBackpressureRejection();
+                }
                 log.warn("Review queue backpressure triggered for transfer {} (open={}, maxOpen={}); returning 503",
                         request.transferId(), openCount, maxOpenCases);
                 throw new ReviewQueueFullException(
@@ -192,6 +200,13 @@ public class DecisionService {
                     request.transferId(), policyResult.matchedRule(), saved.getDecision(),
                     saved.getReasonCode(), saved.isDegraded(), saved.isScored());
             return DecisionResponse.from(saved);
+        } catch (ReviewQueueFullException fullEx) {
+            if (riskMetrics != null) {
+                riskMetrics.recordBackpressureRejection();
+            }
+            log.warn("Review queue backpressure triggered atomically for transfer {} (maxOpen={}); returning 503",
+                    request.transferId(), maxOpenCases);
+            throw fullEx;
         } catch (DataIntegrityViolationException raceEx) {
             log.info("Concurrent evaluation raced on transfer {}; returning persisted decision", request.transferId());
             return decisionRepository.findBySubjectId(request.transferId())
