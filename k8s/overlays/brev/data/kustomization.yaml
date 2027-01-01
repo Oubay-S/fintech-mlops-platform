@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../../base/namespaces
+  - ../../../base/data
+
+labels:
+  - pairs:
+      environment: brev
+    includeSelectors: false
+
+images:
+  - name: ghcr.io/oubay-s/fintech-mlflow
+    newTag: b5d2617e07559b0cf366ce3e58c70858fff8103c
+  # mlflow-seed Job runs the ml-serving image (it embeds the pipeline scripts).
+  - name: ghcr.io/oubay-s/fintech-ml-serving
+    newTag: b5d2617e07559b0cf366ce3e58c70858fff8103c
