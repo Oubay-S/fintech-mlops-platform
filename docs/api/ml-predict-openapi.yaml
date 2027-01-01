@@ -730,8 +730,12 @@ components:
         explanations:
           type: array
           nullable: true
-          x-status: planned
-          description: Optional top feature contributions (displayed to Fraud Analysts only; lower priority than core prediction fields)
+          description: >-
+            Optional top-3 linear feature contributions. Best-effort: only
+            linear classifiers exposing `coef_` (e.g. LogisticRegression) return
+            a list. Tree-based models, including the production XGBClassifier
+            champion, return `null` (no per-request attribution is fabricated
+            from global feature importances).
           items:
             $ref: "#/components/schemas/FeatureExplanation"
         inference_ms:

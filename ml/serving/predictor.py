@@ -176,7 +176,14 @@ class TrainedModelPredictor(Predictor):
     def _extract_fast_explanations(
         self, engineered_df: pd.DataFrame
     ) -> list[FeatureExplanation] | None:
-        """Compute sub-millisecond linear feature attributions if the underlying pipeline exposes them."""
+        """Return best-effort linear attributions (`None` for tree models).
+
+        Only pipelines whose classifier exposes `coef_` (e.g. LogisticRegression)
+        yield explanations. The production champion is an XGBClassifier, which
+        has no `coef_`: `/predict` intentionally returns `explanations: null`
+        rather than mislabeling tree feature importances as per-request
+        contributions.
+        """
         try:
             named_steps: dict[str, Any] = getattr(self._model, "named_steps", {})
             preprocessor = named_steps.get("preprocessor")
