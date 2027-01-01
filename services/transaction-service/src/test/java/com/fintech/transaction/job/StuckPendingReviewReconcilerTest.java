@@ -12,6 +12,7 @@ import com.fintech.transaction.service.RiskClient;
 import com.fintech.transaction.service.TransferService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -42,6 +44,9 @@ class StuckPendingReviewReconcilerTest {
         Transfer stuck = new Transfer(UUID.randomUUID(), senderId, receiverId,
                 new BigDecimal("100.00"), TransferType.TRANSFER, TransferStatus.PENDING_REVIEW);
         stuck.setDegraded(true);
+        // Persisted pre-hold balances differ from mutated live wallet balances
+        stuck.setSenderOldBalance(new BigDecimal("1000.00"));
+        stuck.setReceiverOldBalance(new BigDecimal("50.00"));
 
         Wallet senderWallet = mock(Wallet.class);
         when(senderWallet.getBalance()).thenReturn(new BigDecimal("500.00"));
@@ -65,6 +70,12 @@ class StuckPendingReviewReconcilerTest {
 
         reconciler.reconcileStuckTransfers();
 
+        ArgumentCaptor<DecisionRequest> captor = ArgumentCaptor.forClass(DecisionRequest.class);
+        verify(riskClient).evaluateTransfer(captor.capture());
+        assertThat(captor.getValue().senderOldBalance()).isEqualByComparingTo("1000.00");
+        assertThat(captor.getValue().senderNewBalance()).isEqualByComparingTo("900.00");
+        assertThat(captor.getValue().receiverOldBalance()).isEqualByComparingTo("50.00");
+        assertThat(captor.getValue().receiverNewBalance()).isEqualByComparingTo("150.00");
         verify(transferService).executeTx2(eq(stuck.getId()), eq(approved));
     }
 
