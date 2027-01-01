@@ -1,0 +1,205 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: fintech-platform-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: fintech-platform-alerts
+    app.kubernetes.io/part-of: fintech-mlops-platform
+    app.kubernetes.io/managed-by: kustomize
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: fintech.platform.rules
+      interval: 30s
+      rules:
+        # --- Mandatory alerts (issue #20) ---
+        - alert: HighCPUUsage
+          expr: |
+            100 * (
+              1 - avg by (instance) (
+                rate(node_cpu_seconds_total{mode="idle"}[5m])
+              )
+            ) > 80
+          for: 5m
+          labels:
+            severity: warning
+            category: resources
+          annotations:
+            summary: "High CPU usage on node {{ $labels.instance }} (> 80%)"
+            description: >-
+              Node CPU utilisation has been above 80% for 5 minutes
+              (current value: {{ $value | humanizePercentage }}). Check HPA status,
+              noisy neighbours or runaway pods.
+
+        - alert: HighLatency
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum by (le, service) (
+                rate(http_server_requests_seconds_bucket{namespace="platform"}[5m])
+              )
+            ) > 2
+          for: 5m
+          labels:
+            severity: warning
+            category: latency
+          annotations:
+            summary: "High HTTP p95 latency for {{ $labels.service }} (> 2s)"
+            description: >-
+              The p95 HTTP latency for service {{ $labels.service }} has exceeded
+              2 seconds for 5 minutes (current value: {{ $value | humanizeDuration }}).
+              Check downstream dependencies (DB pool, ML Serving, risk-service).
+
+        - alert: HighErrorRate
+          expr: |
+            (
+              sum by (service) (
+                rate(http_server_requests_seconds_count{namespace="platform",status=~"5.."}[5m])
+              )
+              /
+              clamp_min(
+                sum by (service) (
+                  rate(http_server_requests_seconds_count{namespace="platform"}[5m])
+                ),
+                1e-9
+              )
+            ) > 0.05
+            and
+            sum by (service) (
+              increase(http_server_requests_seconds_count{namespace="platform"}[5m])
+            ) >= 20
+          for: 5m
+          labels:
+            severity: critical
+            category: availability
+          annotations:
+            summary: "HTTP 5xx error rate for {{ $labels.service }} exceeds 5%"
+            description: >-
+              More than 5% of HTTP requests for service {{ $labels.service }} returned
+              5xx over the last 5 minutes (current rate: {{ $value | humanizePercentage }}).
+
+        - alert: ServiceUnavailable
+          expr: |
+            up{
+              job=~"auth-service|customer-service|transaction-service|risk-service|notification-service|audit-service|api-gateway|ml-serving"
+            } == 0
+          for: 2m
+          labels:
+            severity: critical
+            category: availability
+          annotations:
+            summary: "Service {{ $labels.job }} is unavailable (up == 0)"
+            description: >-
+              Prometheus cannot scrape service {{ $labels.job }} (instance
+              {{ $labels.instance }}) for 2 minutes. Check pods, readiness probes
+              and NetworkPolicies.
+
+        - alert: HighMLUncertainty
+          expr: |
+            sum(rate(fintech_decisions_total{reason="MODEL_UNCERTAIN"}[5m]))
+            /
+            clamp_min(sum(rate(fintech_decisions_total{scored="true"}[5m])), 1e-9)
+            > 0.25
+          for: 2m
+          labels:
+            severity: warning
+            category: ml-uncertainty
+          annotations:
+            summary: "ML uncertainty ratio exceeds 25% of scored decisions"
+            description: >-
+              The ratio of MODEL_UNCERTAIN decisions over all scored decisions has been
+              above 25% for 2 minutes (current value: {{ $value | humanizePercentage }}).
+              See docs/conventions.md §6 and docs/mlops-serving-runbook.md.
+
+        # --- Bonus platform alerts ---
+        - alert: ReviewQueueBacklogHigh
+          expr: |
+            sum(fintech_review_cases_open) > 50
+          for: 5m
+          labels:
+            severity: warning
+            category: review-queue
+          annotations:
+            summary: "Analyst review queue backlog is high ({{ $value }} open cases)"
+            description: >-
+              More than 50 review cases (OPEN + CLAIMED) have been pending for 5 minutes.
+              Risk-service may hit its RISK_REVIEW_MAX_OPEN backpressure cap and return
+              503 + Retry-After (issue #79).
+
+        - alert: ReviewCaseAgingHigh
+          expr: |
+            max(fintech_review_case_oldest_age_seconds) > 3600
+          for: 10m
+          labels:
+            severity: warning
+            category: review-queue
+          annotations:
+            summary: "Oldest open review case is older than 1 hour"
+            description: >-
+              The oldest open review case has been waiting for more than 3600 seconds
+              for 10 minutes (current age: {{ $value | humanizeDuration }}).
+              Check analyst capacity and review-case expiry settings.
+
+        - alert: MLServiceDegradedHigh
+          expr: |
+            sum(rate(fintech_decisions_total{reason="SERVICE_DEGRADED"}[5m]))
+            /
+            clamp_min(sum(rate(fintech_decisions_total[5m])), 1e-9)
+            > 0.05
+          for: 5m
+          labels:
+            severity: warning
+            category: ml-resilience
+          annotations:
+            summary: "More than 5% of decisions fall back to SERVICE_DEGRADED"
+            description: >-
+              Risk-service has routed more than 5% of decisions through the degraded
+              R2 fallback (SERVICE_DEGRADED) for 5 minutes
+              (current rate: {{ $value | humanizePercentage }}). Check ML Serving
+              timeouts, bulkhead saturation and circuit breaker state.
+
+        - alert: OutboxPendingBacklog
+          expr: |
+            sum(fintech_outbox_pending) > 100
+          for: 5m
+          labels:
+            severity: warning
+            category: messaging
+          annotations:
+            summary: "Transactional outbox pending backlog exceeds 100 events"
+            description: >-
+              More than 100 outbox events are pending for 5 minutes
+              (current value: {{ $value }}). Check RabbitMQ and outbox publishers.
+
+        - alert: OutboxDeliveryFailures
+          expr: |
+            sum(increase(fintech_outbox_delivery_failures_total[5m])) > 0
+          for: 5m
+          labels:
+            severity: critical
+            category: messaging
+          annotations:
+            summary: "Outbox delivery failures detected in the last 5 minutes"
+            description: >-
+              At least one outbox event delivery failed over the last 5 minutes
+              ({{ $value }} failures). Events are retried at-least-once; check
+              RabbitMQ connectivity and consumer idempotency.
+
+        - alert: HPAMaxedOut
+          expr: |
+            kube_horizontalpodautoscaler_status_current_replicas{namespace="platform"}
+            >=
+            kube_horizontalpodautoscaler_spec_max_replicas{namespace="platform"}
+            and
+            kube_horizontalpodautoscaler_spec_max_replicas{namespace="platform"} > 0
+          for: 10m
+          labels:
+            severity: warning
+            category: scaling
+          annotations:
+            summary: "HPA {{ $labels.horizontalpodautoscaler }} is at max replicas"
+            description: >-
+              The HPA for {{ $labels.horizontalpodautoscaler }} has been running at its
+              maxReplicas limit for 10 minutes. Check CPU pressure and consider raising
+              the cap or scaling resources.
