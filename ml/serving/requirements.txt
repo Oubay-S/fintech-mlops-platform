@@ -5,13 +5,14 @@
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
 pydantic==2.10.4
-numpy==1.26.4
+numpy==2.2.6
 pandas==2.2.3
 scipy==1.14.1
 scikit-learn==1.6.1
 xgboost==2.1.4
 joblib==1.4.2
-mlflow-skinny==2.16.2
+mlflow-skinny==3.19.0
+sqlalchemy==2.0.36
 boto3==1.35.90
 prometheus-client==0.21.1
 pyyaml==6.0.2

@@ -428,7 +428,7 @@ def populate(
             mlflow.log_artifact(str(UNCERTAINTY_JSON_PATH), artifact_path="")
             mlflow.log_artifact(str(STATISTICS_JSON_PATH), artifact_path="")
 
-            # Save and upload model directory compatible with MLflow 2.16.2 server
+            # Save and upload model directory compatible with MLflow 3.19.0 server
             with tempfile.TemporaryDirectory(prefix="mlflow_model_") as tmp_dir:
                 model_dir = os.path.join(tmp_dir, "model")
                 mlflow.sklearn.save_model(
