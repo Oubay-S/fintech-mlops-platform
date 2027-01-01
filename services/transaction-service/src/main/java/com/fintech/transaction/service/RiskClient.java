@@ -15,6 +15,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.Duration;
@@ -80,6 +81,15 @@ public class RiskClient {
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                 return response.getBody();
             }
+        } catch (HttpServerErrorException.ServiceUnavailable e) {
+            log.warn("Risk service review queue backpressure (503) for transfer {}: releasing Tx1 hold as REJECTED/SYSTEM_ERROR",
+                    request.transferId());
+            return new DecisionResponse(
+                    "REJECTED",
+                    "SYSTEM_ERROR",
+                    true,
+                    null
+            );
         } catch (HttpClientErrorException.Unauthorized | HttpClientErrorException.Forbidden e) {
             String status = String.valueOf(e.getStatusCode().value());
             log.error("M2M AUTH FAILURE ({}) calling risk-service for transfer {}: check service-token config and auth.service_clients!",

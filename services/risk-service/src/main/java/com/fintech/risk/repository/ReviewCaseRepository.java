@@ -6,6 +6,8 @@ import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
@@ -31,6 +33,11 @@ public interface ReviewCaseRepository extends JpaRepository<ReviewCase, UUID>, J
     @Query("SELECT c FROM ReviewCase c WHERE c.id = :id")
     Optional<ReviewCase> findByIdForUpdate(@Param("id") UUID id);
 
+    @Override
+    @EntityGraph(attributePaths = "decision")
+    Page<ReviewCase> findAll(Specification<ReviewCase> spec, Pageable pageable);
+
+    @EntityGraph(attributePaths = "decision")
     Page<ReviewCase> findByResolvedByOrderByResolvedAtDesc(UUID resolvedBy, Pageable pageable);
 
     long countByStatusIn(Collection<ReviewCaseStatus> statuses);

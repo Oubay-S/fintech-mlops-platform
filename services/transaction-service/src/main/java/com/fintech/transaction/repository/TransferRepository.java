@@ -43,6 +43,13 @@ public interface TransferRepository extends JpaRepository<Transfer, UUID> {
     @Query("SELECT t FROM Transfer t WHERE t.status = 'PROCESSING' AND t.updatedAt < :threshold ORDER BY t.updatedAt ASC")
     List<Transfer> findStuckProcessingTransfersForUpdate(@Param("threshold") Instant threshold, Pageable pageable);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @QueryHints({
+            @QueryHint(name = "jakarta.persistence.lock.timeout", value = "-2")
+    })
+    @Query("SELECT t FROM Transfer t WHERE t.status = 'PENDING_REVIEW' AND t.degraded = true AND t.updatedAt < :threshold ORDER BY t.updatedAt ASC")
+    List<Transfer> findStuckDegradedPendingReviewTransfersForUpdate(@Param("threshold") Instant threshold, Pageable pageable);
+
     @Query("SELECT t FROM Transfer t WHERE t.senderId = :userId OR t.receiverId = :userId ORDER BY t.createdAt DESC")
     List<Transfer> findRecentTransfersByUser(@Param("userId") UUID userId, Pageable pageable);
 }

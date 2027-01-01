@@ -128,7 +128,9 @@ Risk Service sends a structured payload with `schema_version`, `request_id`, and
   - `explanations`: Optional list of `{ feature, contribution }` computed cheaply (top 3 features from native model attributions). Model-agnostic SHAP per request is strictly forbidden as it violates the 300 ms latency budget.
 - **Performance & Resilience Budget:**
   - p95 inference latency **< 300 ms** at target concurrency.
-  - Risk $\to$ ML client configuration: `connectTimeout = 500ms`, `readTimeout = 1500ms`, 1 retry on connect error or 5xx, max total budget 1.5s.
+  - Risk $\to$ ML client configuration: `connectTimeout = 400ms`, `readTimeout = 1000ms`, 1 retry on connect error or 5xx (`50ms` wait), max total budget **≤ 1.5s** (`400 + 50 + 1000 = 1450ms`).
+  - Transaction $\to$ Risk client configuration: `connectTimeout = 800ms`, `readTimeout = 3000ms` (Plan V2.3 §17.4).
+  - **Review queue backpressure (`app.risk.review.max-open`):** Default `0` (disabled). When `max-open > 0` and active (`OPEN` + `CLAIMED`) review cases reach the cap, `POST /internal/decisions` refuses *new* `PENDING_REVIEW` decisions with **HTTP `503 Service Unavailable`** + `Retry-After` (idempotent replays and `APPROVED`/`REJECTED` decisions are unaffected). `transaction-service` catches `503` and cleanly releases the Tx1 hold as `REJECTED` with `rejection_reason = SYSTEM_ERROR` so no funds remain stuck and invariants I1–I3 hold.
 - **Model Types:** ML model is trained on all 5 PaySim types (`TRANSFER`, `CASH_OUT`, `PAYMENT`, `CASH_IN`, `DEBIT`), but production application traffic only generates `TRANSFER` and `CASH_OUT`. Other types never reach `/predict` (guarded by rule R1b).
 
 ---
@@ -171,6 +173,7 @@ All services must expose standard Prometheus metrics. Custom business metrics ar
 - `fintech_review_decisions_total`: Counter tagged by `resolution`.
 - `fintech_wallet_lock_wait_seconds`: Timer measuring optimistic/pessimistic lock contention.
 - `fintech_outbox_pending` / `fintech_outbox_delivery_failures_total`: Outbox health monitoring.
+- `fintech_review_outcome_outbox_pending`: Gauge tracking undelivered HTTP review-outcome commands in `risk.review_outcome_outbox`.
 
 ### Rejection & Policy Reason Codes:
 - **Risk Decision Reasons (`reason`):** `ACCOUNT_RESTRICTED`, `BALANCE_RATIO_HIGH`, `TYPE_NOT_SCORED`, `SERVICE_DEGRADED`, `MODEL_HIGH_RISK`, `MODEL_UNCERTAIN`, `none`.

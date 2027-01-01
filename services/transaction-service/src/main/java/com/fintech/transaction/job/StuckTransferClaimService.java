@@ -41,4 +41,21 @@ public class StuckTransferClaimService {
         }
         return claimed;
     }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public List<Transfer> claimStuckDegradedPendingReviews(Instant threshold, int batchSize) {
+        List<Transfer> locked = transferRepository.findStuckDegradedPendingReviewTransfersForUpdate(
+                threshold, PageRequest.of(0, batchSize)
+        );
+        if (locked.isEmpty()) {
+            return List.of();
+        }
+        Instant claimTime = Instant.now();
+        List<Transfer> claimed = new ArrayList<>(locked.size());
+        for (Transfer transfer : locked) {
+            transfer.setUpdatedAt(claimTime);
+            claimed.add(transferRepository.save(transfer));
+        }
+        return claimed;
+    }
 }

@@ -1,5 +1,6 @@
 package com.fintech.risk.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fintech.risk.domain.Decision;
 import com.fintech.risk.domain.ReviewCase;
@@ -24,6 +25,7 @@ public record ReviewCaseResponse(
         ReviewCaseStatus status,
         int priority,
         boolean snapshotPartial,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
         JsonNode snapshot,
         DecisionSummary decision,
         UUID claimedBy,
