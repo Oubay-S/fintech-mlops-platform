@@ -12,10 +12,14 @@ import com.fintech.platform.outbox.EventEnvelope;
 import com.fintech.platform.outbox.OutboxService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.security.SecureRandom;
 import java.nio.charset.StandardCharsets;
@@ -41,6 +45,8 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final OutboxService outboxService;
+    private final TransactionTemplate txTemplate;
+    private final TransactionTemplate readOnlyTxTemplate;
 
     @Value("${app.security.lockout.max-failed-attempts:5}")
     private int maxFailedAttempts = 5;
@@ -61,6 +67,31 @@ public class AuthService {
             JwtService jwtService,
             OutboxService outboxService
     ) {
+        this(
+                userRepository,
+                refreshTokenRepository,
+                loginAttemptRepository,
+                loginAttemptService,
+                serviceClientRepository,
+                passwordEncoder,
+                jwtService,
+                outboxService,
+                null
+        );
+    }
+
+    @Autowired
+    public AuthService(
+            UserRepository userRepository,
+            RefreshTokenRepository refreshTokenRepository,
+            LoginAttemptRepository loginAttemptRepository,
+            LoginAttemptService loginAttemptService,
+            ServiceClientRepository serviceClientRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            OutboxService outboxService,
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider
+    ) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.loginAttemptRepository = loginAttemptRepository;
@@ -69,150 +100,165 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.outboxService = outboxService;
+        PlatformTransactionManager txManager = transactionManagerProvider != null
+                ? transactionManagerProvider.getIfAvailable()
+                : null;
+        if (txManager != null) {
+            this.txTemplate = new TransactionTemplate(txManager);
+            this.readOnlyTxTemplate = new TransactionTemplate(txManager);
+            this.readOnlyTxTemplate.setReadOnly(true);
+        } else {
+            this.txTemplate = null;
+            this.readOnlyTxTemplate = null;
+        }
     }
 
     /**
      * Customer registration.
-     * Enforces uniqueness, creates User, and emits UserRegistered event to Outbox in the same transaction.
+     * Hashes the password with BCrypt strictly OUTSIDE any database transaction so
+     * CPU-bound hashing never holds a HikariCP connection under burst traffic.
      */
-    @Transactional
     public User registerCustomer(RegisterRequest request) {
-        if (userRepository.existsByEmail(request.email())) {
-            throw new BusinessException(ErrorCode.EMAIL_ALREADY_EXISTS, "Email is already registered: " + request.email());
-        }
-        if (userRepository.existsByUsername(request.username())) {
-            throw new BusinessException(ErrorCode.USERNAME_TAKEN, "Username is already taken: " + request.username());
-        }
-        if (userRepository.existsByPhone(request.phone())) {
-            throw new BusinessException(ErrorCode.PHONE_ALREADY_EXISTS, "Phone number is already registered: " + request.phone());
-        }
-
-        UUID userId = UUID.randomUUID();
-        String hashedPassword = passwordEncoder.encode(request.password());
-
-        User user = new User(
-                userId,
+        String displayName = (request.displayName() != null && !request.displayName().isBlank())
+                ? request.displayName()
+                : request.username();
+        return createUserWithOutbox(
                 request.email(),
                 request.username(),
                 request.phone(),
-                hashedPassword,
+                request.password(),
                 Role.CUSTOMER,
-                request.accountKind()
-        );
-
-        user = userRepository.save(user);
-
-        // Transactional Outbox: UserRegistered event (consumed by Customer and Transaction services)
-        String displayName = (request.displayName() != null && !request.displayName().isBlank()) 
-                ? request.displayName() 
-                : request.username();
-
-        UserRegisteredEvent eventData = new UserRegisteredEvent(
-                user.getId(),
-                user.getEmail(),
-                user.getUsername(),
-                user.getPhone(),
-                user.getRole(),
-                user.getAccountKind(),
+                request.accountKind(),
                 displayName,
-                Instant.now()
+                null,
+                "CUSTOMER"
         );
-
-        EventEnvelope<UserRegisteredEvent> envelope = new EventEnvelope<>(
-                UUID.randomUUID(),
-                "auth.user.registered",
-                Instant.now(),
-                CorrelationContext.getCorrelationId(),
-                new EventEnvelope.Actor(user.getId(), "CUSTOMER"),
-                new EventEnvelope.Resource("USER", user.getId()),
-                eventData
-        );
-
-        outboxService.enqueue(envelope);
-        log.info("Registered customer {} with username {}", user.getId(), user.getUsername());
-
-        return user;
     }
 
     /**
      * Admin staff provisioning (ANALYST, ADMIN, AGENT).
+     * Hashes the password with BCrypt strictly OUTSIDE any database transaction.
      */
-    @Transactional
     public User createStaffOrAgentUser(AdminCreateUserRequest request, UUID adminActorId) {
         if (request.role() != Role.AGENT && request.role() != Role.ANALYST && request.role() != Role.ADMIN) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "Staff provisioning only allows AGENT, ANALYST, or ADMIN roles");
         }
-
-        if (userRepository.existsByEmail(request.email())) {
-            throw new BusinessException(ErrorCode.EMAIL_ALREADY_EXISTS, "Email is already registered: " + request.email());
-        }
-        if (userRepository.existsByUsername(request.username())) {
-            throw new BusinessException(ErrorCode.USERNAME_TAKEN, "Username is already taken: " + request.username());
-        }
-        if (userRepository.existsByPhone(request.phone())) {
-            throw new BusinessException(ErrorCode.PHONE_ALREADY_EXISTS, "Phone number is already registered: " + request.phone());
-        }
-
-        UUID userId = UUID.randomUUID();
-        User user = new User(
-                userId,
-                request.email(),
-                request.username(),
-                request.phone(),
-                passwordEncoder.encode(request.password()),
-                request.role(),
-                request.accountKind()
-        );
-
-        user = userRepository.save(user);
-
         String displayName = (request.displayName() != null && !request.displayName().isBlank())
                 ? request.displayName()
                 : request.username();
-
-        UserRegisteredEvent eventData = new UserRegisteredEvent(
-                user.getId(),
-                user.getEmail(),
-                user.getUsername(),
-                user.getPhone(),
-                user.getRole(),
-                user.getAccountKind(),
+        return createUserWithOutbox(
+                request.email(),
+                request.username(),
+                request.phone(),
+                request.password(),
+                request.role(),
+                request.accountKind(),
                 displayName,
-                Instant.now()
+                adminActorId,
+                "ADMIN"
         );
+    }
 
-        EventEnvelope<UserRegisteredEvent> envelope = new EventEnvelope<>(
-                UUID.randomUUID(),
-                "auth.user.registered",
-                Instant.now(),
-                CorrelationContext.getCorrelationId(),
-                new EventEnvelope.Actor(adminActorId, "ADMIN"),
-                new EventEnvelope.Resource("USER", user.getId()),
-                eventData
-        );
+    private User createUserWithOutbox(
+            String email,
+            String username,
+            String phone,
+            String rawPassword,
+            Role role,
+            AccountKind accountKind,
+            String displayName,
+            UUID actorId,
+            String actorRole
+    ) {
+        // Fast pre-check avoids wasting BCrypt CPU on obviously duplicate registrations.
+        inReadOnlyTx(() -> {
+            assertUniqueIdentity(email, username, phone);
+            return null;
+        });
 
-        outboxService.enqueue(envelope);
-        log.info("Admin created staff/agent user {} with role {}", user.getId(), user.getRole());
+        // CPU-intensive BCrypt hashing runs with ZERO database connection held.
+        String hashedPassword = passwordEncoder.encode(rawPassword);
 
-        return user;
+        // Short atomic write transaction: re-verify uniqueness, insert User, and enqueue Outbox event.
+        return inWriteTx(() -> {
+            assertUniqueIdentity(email, username, phone);
+
+            UUID userId = UUID.randomUUID();
+            User user = new User(
+                    userId,
+                    email,
+                    username,
+                    phone,
+                    hashedPassword,
+                    role,
+                    accountKind
+            );
+            user = userRepository.save(user);
+
+            UserRegisteredEvent eventData = new UserRegisteredEvent(
+                    user.getId(),
+                    user.getEmail(),
+                    user.getUsername(),
+                    user.getPhone(),
+                    user.getRole(),
+                    user.getAccountKind(),
+                    displayName,
+                    Instant.now()
+            );
+
+            UUID effectiveActorId = actorId != null ? actorId : user.getId();
+            EventEnvelope<UserRegisteredEvent> envelope = new EventEnvelope<>(
+                    UUID.randomUUID(),
+                    "auth.user.registered",
+                    Instant.now(),
+                    CorrelationContext.getCorrelationId(),
+                    new EventEnvelope.Actor(effectiveActorId, actorRole),
+                    new EventEnvelope.Resource("USER", user.getId()),
+                    eventData
+            );
+
+            outboxService.enqueue(envelope);
+            if ("ADMIN".equals(actorRole)) {
+                log.info("Admin created staff/agent user {} with role {}", user.getId(), user.getRole());
+            } else {
+                log.info("Registered customer {} with username {}", user.getId(), user.getUsername());
+            }
+            return user;
+        });
+    }
+
+    private void assertUniqueIdentity(String email, String username, String phone) {
+        if (userRepository.existsByEmail(email)) {
+            throw new BusinessException(ErrorCode.EMAIL_ALREADY_EXISTS, "Email is already registered: " + email);
+        }
+        if (userRepository.existsByUsername(username)) {
+            throw new BusinessException(ErrorCode.USERNAME_TAKEN, "Username is already taken: " + username);
+        }
+        if (userRepository.existsByPhone(phone)) {
+            throw new BusinessException(ErrorCode.PHONE_ALREADY_EXISTS, "Phone number is already registered: " + phone);
+        }
     }
 
     /**
      * Login with lockout check (5 failures within 15 mins for identifier + IP -> 429).
+     * Runs BCrypt verification strictly OUTSIDE any database transaction and avoids
+     * holding a second HikariCP connection when LoginAttemptService opens REQUIRES_NEW.
      */
-    @Transactional
     public LoginResult login(LoginRequest request, String ipAddress, String deviceInfo) {
         String identifier = request.identifier().trim();
         Instant windowStart = Instant.now().minus(lockoutWindowMinutes, ChronoUnit.MINUTES);
 
-        long failedAttempts = loginAttemptRepository.countFailedAttemptsSince(identifier, ipAddress, windowStart);
-        if (failedAttempts >= maxFailedAttempts) {
-            log.warn("Login rejected for identifier {} from IP {}: account locked due to {} recent failures", 
-                    identifier, ipAddress, failedAttempts);
-            throw new BusinessException(ErrorCode.ACCOUNT_LOCKED, "Too many failed login attempts. Please try again later.");
-        }
+        Optional<User> userOpt = inReadOnlyTx(() -> {
+            long failedAttempts = loginAttemptRepository.countFailedAttemptsSince(identifier, ipAddress, windowStart);
+            if (failedAttempts >= maxFailedAttempts) {
+                log.warn("Login rejected for identifier {} from IP {}: account locked due to {} recent failures",
+                        identifier, ipAddress, failedAttempts);
+                throw new BusinessException(ErrorCode.ACCOUNT_LOCKED, "Too many failed login attempts. Please try again later.");
+            }
+            return findByIdentifier(identifier);
+        });
 
-        Optional<User> userOpt = findByIdentifier(identifier);
+        // CPU-intensive BCrypt check runs with ZERO database connection held.
         if (userOpt.isEmpty() || !passwordEncoder.matches(request.password(), userOpt.get().getPasswordHash())) {
             loginAttemptService.recordAttempt(identifier, ipAddress, false, "INVALID_CREDENTIALS");
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS, "Invalid identifier or password");
@@ -226,32 +272,34 @@ public class AuthService {
 
         loginAttemptService.recordAttempt(identifier, ipAddress, true, null);
 
-        // Issue tokens
-        List<String> roles = List.of(user.getRole().name());
-        String accessToken = jwtService.issueAccessToken(user.getId(), roles);
+        // Short write transaction strictly for persisting the new refresh token.
+        return inWriteTx(() -> {
+            List<String> roles = List.of(user.getRole().name());
+            String accessToken = jwtService.issueAccessToken(user.getId(), roles);
 
-        String rawRefreshToken = generateSecureOpaqueToken();
-        String tokenHash = PasswordConfig.sha256Hex(rawRefreshToken);
+            String rawRefreshToken = generateSecureOpaqueToken();
+            String tokenHash = PasswordConfig.sha256Hex(rawRefreshToken);
 
-        RefreshToken refreshToken = new RefreshToken(
-                UUID.randomUUID(),
-                user,
-                tokenHash,
-                deviceInfo,
-                ipAddress,
-                Instant.now().plusSeconds(refreshTokenTtlSeconds)
-        );
-        refreshTokenRepository.save(refreshToken);
+            RefreshToken refreshToken = new RefreshToken(
+                    UUID.randomUUID(),
+                    user,
+                    tokenHash,
+                    deviceInfo,
+                    ipAddress,
+                    Instant.now().plusSeconds(refreshTokenTtlSeconds)
+            );
+            refreshTokenRepository.save(refreshToken);
 
-        AuthResponse authResponse = AuthResponse.of(
-                accessToken,
-                jwtService.getAccessTokenTtlSeconds(),
-                user.getId(),
-                user.getUsername(),
-                roles
-        );
+            AuthResponse authResponse = AuthResponse.of(
+                    accessToken,
+                    jwtService.getAccessTokenTtlSeconds(),
+                    user.getId(),
+                    user.getUsername(),
+                    roles
+            );
 
-        return new LoginResult(authResponse, rawRefreshToken);
+            return new LoginResult(authResponse, rawRefreshToken);
+        });
     }
 
     /**
@@ -396,6 +444,14 @@ public class AuthService {
         } else {
             log.info("User {} re-enabled due to status change to {}", userId, newStatus);
         }
+    }
+
+    private <T> T inReadOnlyTx(java.util.function.Supplier<T> action) {
+        return readOnlyTxTemplate != null ? readOnlyTxTemplate.execute(status -> action.get()) : action.get();
+    }
+
+    private <T> T inWriteTx(java.util.function.Supplier<T> action) {
+        return txTemplate != null ? txTemplate.execute(status -> action.get()) : action.get();
     }
 
     private Optional<User> findByIdentifier(String identifier) {
