@@ -180,5 +180,14 @@ class AuthIntegrationTest {
                         .content(objectMapper.writeValueAsString(loginReq)))
                 .andExpect(status().isUnauthorized());
     }
+
+    @Test
+    @DisplayName("OpenAPI specification endpoint (/v3/api-docs) responds with 200 and auth paths")
+    void testOpenApiDocsExposed() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.openapi").isNotEmpty())
+                .andExpect(jsonPath("$.paths['/auth/login']").exists());
+    }
 }
 
