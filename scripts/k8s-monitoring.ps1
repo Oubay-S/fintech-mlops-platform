@@ -79,18 +79,24 @@ if (-not (Get-Command kubectl -ErrorAction SilentlyContinue)) {
     throw 'kubectl was not found in PATH.'
 }
 
-if (-not $SkipHelm) {
-    if (-not (Get-Command helm -ErrorAction SilentlyContinue)) {
-        throw 'helm was not found in PATH. Install helm or pass -SkipHelm.'
-    }
-    Invoke-CommandChecked -Executable 'helm' -Arguments @('repo', 'add', 'prometheus-community', 'https://prometheus-community.github.io/helm-charts') -FailureMessage 'helm repo add failed'
-    Invoke-CommandChecked -Executable 'helm' -Arguments @('repo', 'update', 'prometheus-community') -FailureMessage 'helm repo update failed'
-    Invoke-CommandChecked -Executable 'helm' -Arguments @(
-        'upgrade', '--install', $ReleaseName, 'prometheus-community/kube-prometheus-stack',
-        '--namespace', $Namespace, '--create-namespace',
-        '--values', $valuesPath,
-        '--wait', '--timeout', '10m'
-    ) -FailureMessage 'helm upgrade --install kube-prometheus-stack failed'
+# Ensure the namespace and Grafana admin Secret exist BEFORE Helm: values files
+# reference grafana.admin.existingSecret, so `helm --wait` would time out with
+# CreateContainerConfigError on a fresh cluster if the Secret is missing.
+$previousPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    $namespaceLines = & kubectl get namespace $Namespace --ignore-not-found -o name 2>$null
+    $namespaceExitCode = $LASTEXITCODE
+}
+finally {
+    $ErrorActionPreference = $previousPreference
+}
+if ($namespaceExitCode -ne 0) {
+    throw "Unable to query namespace $Namespace (exit code $namespaceExitCode)."
+}
+if ([string]::IsNullOrWhiteSpace((@($namespaceLines) -join ''))) {
+    Invoke-CommandChecked -Executable 'kubectl' -Arguments @('create', 'namespace', $Namespace) -FailureMessage "Failed to create namespace $Namespace"
+    Write-Host "Created namespace $Namespace"
 }
 
 $previousPreference = $ErrorActionPreference
@@ -113,6 +119,20 @@ if ($secretExitCode -ne 0) {
         "--from-literal=admin-password=$GrafanaAdminPassword"
     ) -FailureMessage 'Failed to create grafana-admin-credentials Secret'
     Write-Host "Created Secret $Namespace/grafana-admin-credentials"
+}
+
+if (-not $SkipHelm) {
+    if (-not (Get-Command helm -ErrorAction SilentlyContinue)) {
+        throw 'helm was not found in PATH. Install helm or pass -SkipHelm.'
+    }
+    Invoke-CommandChecked -Executable 'helm' -Arguments @('repo', 'add', 'prometheus-community', 'https://prometheus-community.github.io/helm-charts') -FailureMessage 'helm repo add failed'
+    Invoke-CommandChecked -Executable 'helm' -Arguments @('repo', 'update', 'prometheus-community') -FailureMessage 'helm repo update failed'
+    Invoke-CommandChecked -Executable 'helm' -Arguments @(
+        'upgrade', '--install', $ReleaseName, 'prometheus-community/kube-prometheus-stack',
+        '--namespace', $Namespace, '--create-namespace',
+        '--values', $valuesPath,
+        '--wait', '--timeout', '10m'
+    ) -FailureMessage 'helm upgrade --install kube-prometheus-stack failed'
 }
 
 # Server-side apply avoids the 262144-byte annotation limit on generated

@@ -16,11 +16,11 @@ spec:
         # --- Mandatory alerts (issue #20) ---
         - alert: HighCPUUsage
           expr: |
-            100 * (
+            (
               1 - avg by (instance) (
                 rate(node_cpu_seconds_total{mode="idle"}[5m])
               )
-            ) > 80
+            ) > 0.80
           for: 5m
           labels:
             severity: warning
