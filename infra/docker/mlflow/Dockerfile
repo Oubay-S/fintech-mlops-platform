@@ -7,14 +7,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 # Every package is pinned explicitly (no unpinned pip installs):
-# - mlflow==3.11.1 fixes the MLflow CVEs (>= 3.11.0) and supports --workers 2
+# - mlflow==3.19.0 fixes the mlflow CVEs (CVE-2026-* fixed through 3.18) and
+#   accepts pyarrow 26.0.1 (3.11.1 pinned pyarrow<24, conflicting with the
+#   CVE-2026-111497 fix in pyarrow 26.0.1)
 # - gunicorn is required by `mlflow server --workers`
 # - pillow 13.0.0 / GitPython 3.1.59 / certifi 2026.11.20 fix CRITICAL CVEs
 #   flagged in the old image (CVE-2026-*)
 # - psycopg2-binary + boto3 provide the PostgreSQL store and MinIO/S3 client.
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir \
-      "mlflow==3.11.1" \
+      "mlflow==3.19.0" \
+      "pyarrow==26.0.1" \
       "gunicorn==25.3.0" \
       "psycopg2-binary==2.9.13" \
       "boto3==1.35.90" \

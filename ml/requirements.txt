@@ -7,8 +7,8 @@ scipy==1.14.1
 scikit-learn==1.6.1
 xgboost==2.1.4
 joblib==1.4.2
-pyarrow==17.0.0
-mlflow==3.11.1
+pyarrow==26.0.1
+mlflow==3.19.0
 # Keep SQLAlchemy on 2.0.x: the serving test suite uses sqlite-backed MLflow
 # tracking/registry and the pipeline is validated against this pin.
 sqlalchemy==2.0.36
