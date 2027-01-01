@@ -49,9 +49,9 @@ def test_openapi_paths_methods_and_operation_ids_match_yaml(
         for method in yaml_methods:
             yaml_op = yaml_path_item[method]
             live_op = live_path_item[method]
-            assert live_op.get("operationId") == yaml_op.get("operationId"), (
-                f"operationId mismatch on {method.upper()} {path}"
-            )
+            assert live_op.get("operationId") == yaml_op.get(
+                "operationId"
+            ), f"operationId mismatch on {method.upper()} {path}"
             assert bool(live_op.get("deprecated", False)) == bool(
                 yaml_op.get("deprecated", False)
             ), f"deprecated flag mismatch on {method.upper()} {path}"
@@ -84,9 +84,9 @@ def test_openapi_required_fields_and_enums_match_yaml(
         assert schema_name in live_schemas, f"Missing {schema_name} in app.openapi()"
         yaml_req = set(yaml_schemas[schema_name].get("required", []))
         live_req = set(live_schemas[schema_name].get("required", []))
-        assert live_req == yaml_req, (
-            f"Required fields drift on {schema_name}: live={live_req} vs yaml={yaml_req}"
-        )
+        assert (
+            live_req == yaml_req
+        ), f"Required fields drift on {schema_name}: live={live_req} vs yaml={yaml_req}"
 
     enum_schemas = [
         "TransactionType",

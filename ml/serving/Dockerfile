@@ -27,6 +27,9 @@ COPY ml/pipeline ./ml/pipeline
 COPY ml/training/results ./ml/training/results
 COPY ml/training/package ./ml/training/package
 COPY ml/serving ./ml/serving
+# Bake the precomputed PCA/t-SNE/UMAP embeddings (~370 KB each) into the image
+# so GET /viz/{method} works without an external volume/ConfigMap mount.
+COPY ml/visualization/data ./ml/visualization/data
 COPY docs/api/ml-predict-openapi.yaml ./docs/api/ml-predict-openapi.yaml
 
 RUN mkdir -p /app/ml/data/processed && chown -R mluser:mluser /app
