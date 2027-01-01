@@ -1,0 +1,78 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: fintech-spring-services
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: fintech-spring-services
+    app.kubernetes.io/part-of: fintech-mlops-platform
+    app.kubernetes.io/managed-by: kustomize
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - platform
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/part-of
+        operator: In
+        values:
+          - fintech-mlops-platform
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          - gateway
+          - backend
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+      interval: 15s
+      scrapeTimeout: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: fintech-ml-serving
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: fintech-ml-serving
+    app.kubernetes.io/part-of: fintech-mlops-platform
+    app.kubernetes.io/managed-by: kustomize
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - platform
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ml-serving
+      app.kubernetes.io/part-of: fintech-mlops-platform
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: fintech-postgres-exporter
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: fintech-postgres-exporter
+    app.kubernetes.io/part-of: fintech-mlops-platform
+    app.kubernetes.io/managed-by: kustomize
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - data
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres-exporter
+      app.kubernetes.io/component: monitoring
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s

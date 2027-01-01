@@ -1,0 +1,34 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - alert-rules/platform-alerts.yaml
+  - alert-rules/ml-uncertainty-alert.yaml
+  - servicemonitors.yaml
+  - postgres-exporter.yaml
+  - network-policies.yaml
+
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    app.kubernetes.io/part-of: fintech-mlops-platform
+    app.kubernetes.io/managed-by: kustomize
+    grafana_dashboard: "1"
+
+configMapGenerator:
+  - name: grafana-dashboard-system-k8s
+    namespace: monitoring
+    files:
+      - system-k8s.json=dashboards/system-k8s.json
+  - name: grafana-dashboard-microservices
+    namespace: monitoring
+    files:
+      - microservices.json=dashboards/microservices.json
+  - name: grafana-dashboard-fintech-operations
+    namespace: monitoring
+    files:
+      - fintech-operations.json=dashboards/fintech-operations.json
+  - name: grafana-dashboard-ml-serving
+    namespace: monitoring
+    files:
+      - ml-serving.json=dashboards/ml-serving.json

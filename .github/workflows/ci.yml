@@ -575,7 +575,8 @@ jobs:
       - name: Validate standalone Kubernetes manifests
         run: |
           set -euo pipefail
-          mapfile -t manifests < <(find k8s -type f \( -name "*.yaml" -o -name "*.yml" \) ! -name "kustomization.yaml" ! -name "kustomization.yml" | sort)
+          # Helm values files (values-*.yaml) are not Kubernetes manifests.
+          mapfile -t manifests < <(find k8s -type f \( -name "*.yaml" -o -name "*.yml" \) ! -name "kustomization.yaml" ! -name "kustomization.yml" ! -name "values-*.yaml" ! -name "values-*.yml" | sort)
           for file in "${manifests[@]}"; do
             # Skip files already rendered through a kustomization; rendered outputs live in /tmp.
             echo "Validating $file"

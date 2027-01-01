@@ -1,0 +1,117 @@
+# kube-prometheus-stack values for the local dev cluster (8 GB RAM budget).
+# Install (see scripts/k8s-monitoring.ps1):
+#   helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+#     -n monitoring --create-namespace -f k8s/monitoring/values-dev.yaml
+#
+# The Grafana admin password is NOT stored here: create the Secret
+# monitoring/grafana-admin-credentials (keys admin-user / admin-password) out of band
+# via scripts/k8s-monitoring.ps1.
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+  config:
+    global:
+      resolve_timeout: 5m
+      smtp_smarthost: 'mailpit.data.svc.cluster.local:1025'
+      smtp_from: 'alertmanager@fintech.local'
+      smtp_require_tls: false
+    route:
+      group_by: ['alertname', 'namespace', 'service']
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      receiver: 'mailpit'
+      routes:
+        - matchers:
+            - severity="critical"
+          receiver: 'mailpit'
+    receivers:
+      - name: 'mailpit'
+        email_configs:
+          - to: 'ops@fintech.local'
+            from: 'alertmanager@fintech.local'
+            smarthost: 'mailpit.data.svc.cluster.local:1025'
+            require_tls: false
+            send_resolved: true
+
+grafana:
+  enabled: true
+  admin:
+    existingSecret: grafana-admin-credentials
+    userKey: admin-user
+    passwordKey: admin-password
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 300m
+      memory: 512Mi
+  persistence:
+    enabled: false
+
+prometheus:
+  prometheusSpec:
+    retention: 1d
+    # Pick up all ServiceMonitors/PrometheusRules in the cluster, including the
+    # Role 3 manifests in k8s/monitoring (no Helm release label required).
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+
+# Control-plane scrapers are not exposed on Minikube/k3s single-node clusters.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
