@@ -216,6 +216,7 @@ Invoke-KubectlChecked -Arguments @('-n', 'data', 'get', 'pods,pvc,svc') -Failure
 
 if (-not $DataOnly) {
     $platformDeployments = @(
+        'api-gateway',
         'auth-service',
         'customer-service',
         'transaction-service',

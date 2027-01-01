@@ -3,11 +3,11 @@
 This guide explains how to start, verify, and stop the lightweight local stack:
 
 - **Default (`docker compose up -d`) — infrastructure only:** **PostgreSQL**, **MinIO (S3 object store)**, the **MLflow Tracking Server**, **RabbitMQ**, and **Mailpit**, consuming **under 1.4 GB of RAM**.
-- **Optional `app` profile (`docker compose --profile app up -d --build`):** adds the delivered application services (`auth-service`, `customer-service`, `transaction-service`, `risk-service`, `notification-service`, `audit-service`, `ml-serving`).
+- **Optional `app` profile (`docker compose --profile app up -d --build`):** adds `api-gateway` (`:8080`) and the delivered application services (`auth-service`, `customer-service`, `transaction-service`, `risk-service`, `notification-service`, `audit-service`, `ml-serving`).
 
 > **PostgreSQL image versions (D1):** local Compose pins `postgres:15-alpine`. The Kubernetes target runs `postgres:16-alpine`. Host port is **5433**; inside the Compose/Kubernetes network PostgreSQL is always `postgres:5432`.
 
-> **Architecture boundary:** `api-gateway` (:8080) and `frontend/` (:3000) are not implemented yet (issue #1 and Role 2 PR #55). Until they land, the `app` profile exposes the six Spring Boot services and ML Serving directly on their ports. The public `/api/v1/**` path will be preserved by the gateway without rewriting.
+> **Architecture boundary:** `api-gateway` (`:8080`) is the public entrance and preserves the `/api/v1/**` prefix without rewriting (it strips it only internally before forwarding). The six Spring Boot services and ML Serving remain directly reachable on their ports for local debugging, but clients should go through the gateway. `frontend/` (`:3000`) will be added once Role 2 PR #55 is merged.
 
 ---
 
@@ -58,6 +58,7 @@ The `app` profile adds:
 
 | Service | Host Port (env) | Database role / schema | Health endpoint |
 |---------|-----------------|------------------------|-----------------|
+| `api-gateway` | `8080` (`GATEWAY_PORT`) | none (stateless, JWT via JWKS) | `GET /actuator/health/readiness` (no `db`) |
 | `auth-service` | `8081` (`AUTH_PORT`) | `auth_user` / `auth` | `GET /actuator/health/readiness` |
 | `customer-service` | `8082` (`CUSTOMER_PORT`) | `customer_user` / `customer` | `GET /actuator/health/readiness` |
 | `transaction-service` | `8083` (`TRANSACTION_PORT`) | `transaction_user` / `transaction` | `GET /actuator/health/readiness` |
@@ -67,6 +68,7 @@ The `app` profile adds:
 | `ml-serving` | `8000` (`FASTAPI_PORT`) | MLflow registry in DB `mlflow` | `GET /health/live`, `GET /health/ready` |
 
 Wiring details:
+- `api-gateway` listens on `:8080` and exposes the public API at `http://localhost:8080/api/v1/**` (no rewrite; `PerimeterWebFilter` strips `/api/v1` only for downstream forwarding and never routes `/internal/**`). It is stateless, mounts no database credentials and only calls the six Spring services on `8081–8086`.
 - Inside the Compose network every service talks to `postgres:5432`, `rabbitmq:5672`, `minio:9000`, `mlflow:5000`, `mailpit:1025`, `auth-service:8081`, `customer-service:8082`, `transaction-service:8083`, `risk-service:8084`, `notification-service:8085`, `audit-service:8086` and `ml-serving:8000`.
 - Spring services use their dedicated schema role. Flyway runs as that role and owns its schema migrations.
 - `customer-service`, `transaction-service`, `risk-service`, `notification-service` and `audit-service` validate JWTs against `http://auth-service:8081/.well-known/jwks.json`.
@@ -137,6 +139,8 @@ Inside Docker Compose, services use `jdbc:postgresql://postgres:5432/fintech?cur
 
 ```bash
 # Spring Boot probes (readiness checks DB only, never downstream services)
+curl -i http://localhost:8080/actuator/health/readiness  # api-gateway: readinessState only
+curl -s http://localhost:8080/api/v1/.well-known/jwks.json | head
 curl -i http://localhost:8081/actuator/health/readiness
 curl -i http://localhost:8084/actuator/health/liveness
 curl -s http://localhost:8081/actuator/prometheus | head
@@ -147,7 +151,7 @@ curl -i http://localhost:8000/health/ready  # 200 only after model is loaded
 curl -s http://localhost:8000/metrics | head
 ```
 
-*(When the gateway is delivered, public APIs will be exposed under `http://localhost:8080/api/v1/...` with the prefix preserved.)*
+Public APIs are exposed under `http://localhost:8080/api/v1/...` with the prefix preserved end-to-end (no ingress/route rewrite).
 
 ---
 

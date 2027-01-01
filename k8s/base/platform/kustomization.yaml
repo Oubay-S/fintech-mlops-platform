@@ -3,6 +3,7 @@ kind: Kustomization
 
 resources:
   - configmap.yaml
+  - api-gateway.yaml
   - auth-service.yaml
   - customer-service.yaml
   - transaction-service.yaml

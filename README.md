@@ -206,7 +206,7 @@ make up-app
 ```
 *(Alternative: `docker compose --profile app up -d --build`)*
 
-This starts `auth-service` (`:8081`), `customer-service` (`:8082`), `transaction-service` (`:8083`), `risk-service` (`:8084`) and `ml-serving` (`:8000`), wired to `postgres:5432`, `rabbitmq:5672`, `minio:9000` and `mlflow:5000`. `ml-serving` reports `503` on `/health/ready` until a model is seeded in MLflow (`docs/devops-handoff-phase1.md` §4). `api-gateway` (`:8080`), `notification-service` (`:8085`), `audit-service` (`:8086`) and `frontend/` (`:3000`) will be added once implemented (issues #1, #6, #55).
+This starts `api-gateway` (`:8080`, public entrance at `http://localhost:8080/api/v1/**`), `auth-service` (`:8081`), `customer-service` (`:8082`), `transaction-service` (`:8083`), `risk-service` (`:8084`), `notification-service` (`:8085`), `audit-service` (`:8086`) and `ml-serving` (`:8000`), wired to `postgres:5432`, `rabbitmq:5672`, `minio:9000` and `mlflow:5000`. `ml-serving` reports `503` on `/health/ready` until a model is seeded in MLflow (`docs/devops-handoff-phase1.md` §4). `frontend/` (`:3000`) will be added once Role 2 PR #55 is merged.
 
 See [docs/local-dev.md](docs/local-dev.md) for the complete guide (roles, probes, seeding, reset).
 
