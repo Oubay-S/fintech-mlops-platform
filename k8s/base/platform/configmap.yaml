@@ -33,7 +33,7 @@ data:
   APP_SECURITY_COOKIE_SECURE: "false"
   APP_SECURITY_TRUST_PROXY_HEADERS: "false"
   RISK_POLICY_VERSION: "v2.3"
-  RISK_POLICY_REVIEW_BALANCE_RATIO: "0.8"
+  RISK_POLICY_REVIEW_BALANCE_RATIO: "0.95"
   MLFLOW_TRACKING_URI: "http://mlflow.data.svc.cluster.local:5000"
   MLFLOW_S3_ENDPOINT_URL: "http://minio.data.svc.cluster.local:9000"
   MODEL_NAME: "fraud-detector"
