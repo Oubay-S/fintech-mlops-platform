@@ -1,7 +1,7 @@
 {
   "model": "fraud-detector",
   "algorithm": "XGBClassifier",
-  "generated_at": "2026-11-01T00:37:33.252757+00:00",
+  "generated_at": "2027-01-01T15:46:45.800492+00:00",
   "conformal": {
     "method": "mondrian_conformal",
     "confidence_level": 0.99,
@@ -18,10 +18,10 @@
     "recall": 1.0,
     "mcc": 1.0,
     "brier_score": 3.3394285019607934e-07,
-    "expected_review_rate": 0.013220471323111868,
+    "expected_review_rate": 0.043991340147643394,
     "model_uncertain_rate": 0.009351930721181147,
-    "amount_high_rate": 0.003868540601930721,
-    "inference_p95_ms": 4.219736202503551,
+    "balance_ratio_high_rate": 0.034639409426462237,
+    "inference_p95_ms": 8.055616499950697,
     "app_valid_prevalence": 0.028996308915388985,
     "coverage_legit": 0.9906794838992653,
     "coverage_fraud": 0.9895960832313342,
@@ -32,8 +32,8 @@
     "rule_baseline_recall": 0.9810281517747858,
     "r6_missed_frauds": 0,
     "legit_rejected": 0,
-    "r5_threshold_validated": 500000.0,
-    "r5_alternative": 324610.0
+    "review_balance_ratio": 0.95,
+    "review_balance_ratio_alt": 0.96
   },
   "feature_names": [
     "type",

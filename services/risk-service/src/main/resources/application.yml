@@ -69,7 +69,7 @@ app:
     policy:
       version: ${RISK_POLICY_VERSION:v2.3}
       # Optional near-drain rule R5 (amount / sender_old_balance >= threshold). Blank/unset disables R5.
-      review-balance-ratio: ${RISK_POLICY_REVIEW_BALANCE_RATIO:0.8}
+      review-balance-ratio: ${RISK_POLICY_REVIEW_BALANCE_RATIO:0.95}
     review:
       expiry-hours: ${RISK_REVIEW_EXPIRY_HOURS:24}
       claim-expiry-minutes: ${RISK_REVIEW_CLAIM_EXPIRY_MINUTES:15}

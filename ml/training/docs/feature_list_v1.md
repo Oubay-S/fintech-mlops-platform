@@ -1,7 +1,7 @@
 # Feature List v1.2 — `/predict` Contract (PaySim / Wallet-Transfer Domain)
 
 **Owner:** ML Training role · **Status:** Frozen v1.2 for consumers (Risk service, ML Serving) · **Date:** 29 October 2026
-**Companion:** `APPLICATION_CONCEPTION_PLAN V2.2.md` (latest, 28 October 2026), §11.2, §11.6, §11.7, §17.1, §24.2.
+**Companion:** `APPLICATION_CONCEPTION_PLAN V2.3.md` (latest, 5 November 2026), §11.2, §11.7, §17.1, §24.2. The six-field contract is unchanged from v1.2; V2.3 changes R5 to the near-drain ratio (0.95 validated).
 **Supersedes:** v1.1 (27 October 2026). Changes: aligned with V2.2 — initial balance 1,000,000 / max transfer 10,000,000 / provisional R5 500,000; `CASH_OUT` core; all five `type` values accepted by ML Serving; serving-consistent balance check; temporal/destination robustness.
 **Repo copy:** committed copy of the frozen contract; the working copy and the Role 4 conception audit live at the project root.
 
@@ -23,7 +23,7 @@ PaySim measured facts that shape this contract (see `DATASET_PROFILE.md`):
 
 | API field | Type | Definition | Dataset source | Application source | Required |
 |---|---|---|---|---|---|
-| `type` | enum: `TRANSFER`, `CASH_OUT`, `CASH_IN`, `PAYMENT`, `DEBIT` | Transaction type. V2.2 makes `CASH_OUT` **core** (withdraw cash to a cash agent); the app creates `TRANSFER` and `CASH_OUT`. `CASH_IN`, `PAYMENT`, `DEBIT` are not offered. ML Serving **accepts all five** (confirmed in V2.2 §17.1); the model is evaluated on the in-scope `TRANSFER` + `CASH_OUT` set. | `type` | transfer type | **M** |
+| `type` | enum: `TRANSFER`, `CASH_OUT`, `CASH_IN`, `PAYMENT`, `DEBIT` | Transaction type. V2.3 makes `CASH_OUT` **core** (withdraw cash to a cash agent); the app creates `TRANSFER` and `CASH_OUT`. `CASH_IN`, `PAYMENT`, `DEBIT` are not offered. ML Serving **accepts all five** (confirmed in V2.3 §17.1); the model is evaluated on the in-scope `TRANSFER` + `CASH_OUT` set. | `type` | transfer type | **M** |
 | `amount` | decimal | Transfer amount | `amount` | `transfers.amount` | **M** |
 | `sender_old_balance` | decimal | Sender wallet balance before the transfer | `oldbalanceOrg` | sender wallet balance | **M** |
 | `sender_new_balance` | decimal | Sender wallet balance after the transfer (computed by the app before execution) | `newbalanceOrig` | sender balance − amount | **M** |
@@ -80,7 +80,7 @@ The model pipeline applies the same definitions at training and serving; a parit
 }
 ```
 
-Amount fields are **JSON numbers** in this internal contract (float64). The public/domain API serializes amounts as strings (`DECIMAL(19,2)`); Risk converts the decimal strings to numbers before calling `/predict`. This boundary must be explicit in the conception and the OpenAPI (see the Role 4 conception audit, B-01).
+Amount fields are **JSON numbers** with at most 2 decimals in both the public API and `/predict` (V2.3 §11.1). Java uses `BigDecimal` and never `double`/`float` for money; the ML contract receives `float64`.
 
 The response contract is unchanged (backend conception §17.2): `schema_version`, `request_id` (echoed), `action` (suggestion only), `fraud_probability`, `uncertainty` (conformal prediction set, confidence level, score), `model` (name `fraud-detector`, version, stage), optional explanations, `inference_ms`.
 
@@ -105,7 +105,7 @@ The measured rule is a property of the simulator, not of a good model:
 3. **In-scope evaluation** — primary metrics on `TRANSFER` + `CASH_OUT` (the traffic the app serves); all-five-types results are secondary. If `CASH_OUT` is not implemented, use `TRANSFER` only.
 4. `isFlaggedFraud` is never used.
 5. The report states clearly: *the near-perfect scores reflect the simulator's structure (single injected fraud pattern), not real-world fraud-detection capability*.
-6. **Full-drain product note:** the contract model gives p ≈ 0.99999 to any full-balance transfer. V2.2's test strategy uses "whole balance to a new receiver" as the `REJECTED` demo case, and R3 rejects `{fraud}`, so a legitimate full drain is auto-rejected. The product must either restrict full-balance transfers, route full drains to review, serve the restricted model, or document the limitation (Role 4 conception audit, B-03; V2.2 does not resolve the legitimate-user case).
+6. **Full-drain product note:** the contract model gives p ≈ 0.99999 to any full-balance transfer. V2.3 uses "whole balance to a new receiver" as the `REJECTED` demo case, and R3 rejects `{fraud}`, so a legitimate full drain is auto-rejected. Near-drain R5 covers 95–99% at ratio 0.95. The product must still decide the legitimate full-drain UX (restrict, review, or document).
 
 ---
 
@@ -132,20 +132,20 @@ There is no chargeback event in the wallet application (PaySim has no such conce
 
 - All six fields are required and validated (numeric ranges, `sender_new_balance ≥ 0`, `receiver_new_balance ≥ 0`, probability response in [0, 1]).
 - `sender_new_balance = sender_old_balance - amount` and `receiver_new_balance = receiver_old_balance + amount` are **computed by the app** before the call. The model must be evaluated on this serving-consistent arithmetic, not only on PaySim's inconsistent balances.
-- Amounts are strings in the public/domain API (`DECIMAL(19,2)`) and numbers in the internal `/predict` contract (float64). Risk performs the conversion; the contract must state it explicitly.
+- Amounts are JSON numbers with at most 2 decimals in both APIs; Java uses `BigDecimal` (no float) and the ML contract consumes `float64`.
 - A contract change (new field or semantic change) bumps the `schema_version` and is announced one week ahead.
 - The shared preprocessing module is the single implementation of §3; training and serving import the same code.
 
 ## 9. Evaluation protocol (summary; details in `ML_TRAINING_PLAN.md`)
 
-- **Scale (V2.2):** initial balance **1,000,000.00**, `app.transfer.max-amount` **10,000,000.00**; raw PaySim magnitudes, **no rescale**. App-valid p99 is 968,420.
-- **Primary metrics on the in-scope, app-valid subset**: `TRANSFER` + `CASH_OUT` (both core in V2.2), `amount > 0`, `amount <= sender_old_balance`. The app rejects the rest before ML.
+- **Scale (V2.3):** initial balance **1,000,000.00**, `app.transfer.max-amount` **10,000,000.00**; raw PaySim magnitudes, **no rescale**. App-valid p99 is 968,420.
+- **Primary metrics on the in-scope, app-valid subset**: `TRANSFER` + `CASH_OUT` (both core in V2.3), `amount > 0`, `amount <= sender_old_balance`. The app rejects the rest before ML.
 - **The app-valid population is not the full PaySim population.** `available >= amount` removes ~90% of PaySim rows before ML; the final conformal test set is 56,352 rows with 1,634 frauds (**2.900%**), not 0.297%. Calibration and the review-rate target must use this prevalence.
-- **Time-based holdout + destination-disjoint holdout.** Sender-disjoint is trivial on PaySim (99.85% of senders appear once); destination-disjoint is the meaningful generalization check. Implemented: temporal fraud 1.753% → 7.361%, review 0.804%, all 4,237 frauds caught; destination 0 overlap / 40,353 unseen receivers, review 1.290%, all 1,608 caught (`robustness_report.md`).
-- **Class-conditional (Mondrian) conformal** on the app-valid set at **99%**. R5 is **provisional 500,000** (V2.2) and has been validated on XGBoost: at 99% + 500,000, **MODEL_UNCERTAIN 0.935% + AMOUNT_HIGH 0.387% → 1.322% review**, all 1,634 test frauds caught (0 missed), 0 legitimate rejected. The 5%-budget alternative **324,610** gives **3.751%** (0.935% + 2.816%), same frauds. Both are ≤5%; 500,000 is conservative, 324,610 uses more of the budget. Coverage: legit 99.07%, fraud 98.96%; the 17 uncovered frauds are R4 review (no auto-approval).
+- **Time-based holdout + destination-disjoint holdout.** Sender-disjoint is trivial on PaySim (99.85% of senders appear once); destination-disjoint is the meaningful generalization check. Implemented (R5 ratio 0.95): temporal fraud 1.753% → 7.361%, review 3.702%, all 4,237 frauds caught; destination 0 overlap / 40,353 unseen receivers, review 4.322%, all 1,608 caught (`robustness_report.md`).
+- **Class-conditional (Mondrian) conformal** on the app-valid set at **99%**. R5 is the V2.3 **near-drain rule** (`amount / sender_old_balance >= 0.95`, reason `BALANCE_RATIO_HIGH`): **MODEL_UNCERTAIN 0.935% + BALANCE_RATIO_HIGH 3.464% → 4.399% review**, all 1,634 test frauds caught (0 missed), 0 legitimate rejected. Ratio 0.96 gives **3.700%** review; the old default 0.80 gives **15.574%**, above the 5% target. Validation and sensitivity table: `conformal_decision_report.md`. Coverage: legit 99.07%, fraud 98.96%; the 17 uncovered frauds are R4 review (no auto-approval).
 - **Report the rule baseline and the rule-negative hard subset** for every model, plus the serving-consistent variant. On the app-valid baseline test split the rule baseline is precision 1.000, recall 0.9829; the baseline LR hard subset is 28 frauds, with recall 0.679 (raw) / 0.321 (serving-consistent). The final contract XGB reaches 0.982 hard recall in cross-validation and 1.000 on the 31 hard frauds in the conformal test split. The headline ROC-AUC is a dataset property, not a model achievement.
-- **Type:** ML Serving accepts all five values (V2.2 confirmed); the app sends `TRANSFER` + `CASH_OUT`; the model is evaluated on the two-type in-scope set.
-- **Full-drain policy:** V2.2's test strategy uses a whole-balance transfer as the `REJECTED` case; the legitimate full-drain UX is still open. Decide before the demo (route to review, restrict, or document).
+- **Type:** ML Serving accepts all five values (V2.3 confirmed); the app sends `TRANSFER` + `CASH_OUT`; the model is evaluated on the two-type in-scope set.
+- **Full-drain policy:** V2.3's test strategy uses a whole-balance transfer as the `REJECTED` case; R5 covers near-drains (≥ 0.95) that the model approves. The legitimate full-drain UX is still open; decide before the demo (route to review, restrict, or document).
 
 ---
 
