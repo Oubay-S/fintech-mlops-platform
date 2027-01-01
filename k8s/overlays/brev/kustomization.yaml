@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Aggregator for the fallback `kubectl apply --server-side -k k8s/overlays/brev`.
+# Argo CD uses the two child overlays separately (app-data -> ./data,
+# app-platform -> ./platform) to avoid resource ownership conflicts.
+resources:
+  - ./data
+  - ./platform

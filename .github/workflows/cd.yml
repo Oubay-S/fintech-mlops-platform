@@ -1,0 +1,228 @@
+name: CD GitOps
+
+on:
+  # Triggered after the CI Quality Gate succeeds on main (images are published
+  # to GHCR by ci.yml docker-publish during that same workflow run).
+  workflow_run:
+    workflows: ["CI Quality Gate"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "GHCR image tag (full commit SHA) to deploy; defaults to main HEAD"
+        required: false
+        default: ""
+        type: string
+      mode:
+        description: "Deployment mode"
+        required: true
+        default: gitops
+        type: choice
+        options:
+          - gitops
+          - direct-kubectl
+
+# Least privilege by default; jobs opt into the extra permissions they need.
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-gitops-${{ github.event.workflow_run.head_sha || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  # ==========================================
+  # 1. Verify the target images exist in GHCR
+  # ==========================================
+  verify-ghcr-images:
+    name: Verify GHCR images
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TARGET_TAG: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.event.inputs.image_tag || github.sha }}
+    steps:
+      - name: Validate target tag format
+        run: |
+          set -euo pipefail
+          if [[ ! "${TARGET_TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Invalid image tag: '${TARGET_TAG}'"
+            exit 1
+          fi
+          echo "Verifying images tagged: ${TARGET_TAG}"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check all 9 images exist in GHCR
+        run: |
+          set -euo pipefail
+          SERVICES=(api-gateway auth-service customer-service transaction-service risk-service notification-service audit-service ml-serving mlflow)
+          missing=0
+          for svc in "${SERVICES[@]}"; do
+            image="ghcr.io/oubay-s/fintech-${svc}:${TARGET_TAG}"
+            if docker manifest inspect "${image}" >/dev/null 2>&1; then
+              echo "OK ${image}"
+            else
+              echo "::error::Missing GHCR image: ${image}"
+              missing=1
+            fi
+          done
+          if [[ "${missing}" -ne 0 ]]; then
+            exit 1
+          fi
+
+  # ==========================================
+  # 2. GitOps: open/update a PR pinning overlays/brev tags
+  # ==========================================
+  gitops-update:
+    name: GitOps image bump PR
+    needs: verify-ghcr-images
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'gitops')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      TARGET_TAG: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.event.inputs.image_tag || github.sha }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install kubectl
+        uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        with:
+          version: v1.31.0
+
+      - name: Update Brev image tags and open/update GitOps PR
+        run: |
+          set -euo pipefail
+          if [[ ! "${TARGET_TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Invalid image tag: '${TARGET_TAG}'"
+            exit 1
+          fi
+          SHORT_TAG="${TARGET_TAG:0:7}"
+          DATA_FILE="k8s/overlays/brev/data/kustomization.yaml"
+          PLATFORM_FILE="k8s/overlays/brev/platform/kustomization.yaml"
+
+          # Anti-loop guard: a merge commit of a previous GitOps bump PR triggers
+          # CI on main again; skip it so we do not open an endless chain of PRs.
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_run" ]]; then
+            HEAD_MSG="$(git log -1 --format=%B)"
+            if echo "${HEAD_MSG}" | grep -qE 'chore\(deploy\): pin Brev images|Merge pull request .* from .*/gitops/brev-images'; then
+              echo "Detected a previous GitOps bump commit; skipping to avoid a loop."
+              exit 0
+            fi
+          fi
+
+          sed -i -E "s|^([[:space:]]*newTag:[[:space:]]*).*$|\1${TARGET_TAG}|" "${DATA_FILE}" "${PLATFORM_FILE}"
+
+          if git diff --quiet -- "${DATA_FILE}" "${PLATFORM_FILE}"; then
+            echo "No image tag changes needed; nothing to do."
+            exit 0
+          fi
+
+          kubectl kustomize k8s/overlays/brev >/dev/null
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          BRANCH="gitops/brev-images-${SHORT_TAG}"
+          git checkout -B "${BRANCH}"
+          git add "${DATA_FILE}" "${PLATFORM_FILE}"
+          git commit -m "chore(deploy): pin Brev images to ${SHORT_TAG}"
+
+          gh auth setup-git
+          git push origin "HEAD:${BRANCH}" --force
+
+          PR_TITLE="chore(deploy): pin Brev images to ${SHORT_TAG}"
+          PR_BODY="Automated GitOps image bump to \`${TARGET_TAG}\` for the Brev overlay (data + platform)."
+          PR_BODY="${PR_BODY}"$'\n\n'"- Source workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          PR_BODY="${PR_BODY}"$'\n'"- Updated files: \`k8s/overlays/brev/data/kustomization.yaml\`, \`k8s/overlays/brev/platform/kustomization.yaml\`"
+          PR_BODY="${PR_BODY}"$'\n'"- Verified: \`kubectl kustomize k8s/overlays/brev\`"
+          PR_BODY="${PR_BODY}"$'\n'"- Merge to let Argo CD sync the new image tags on the Brev cluster."
+          EXISTING_PR="$(gh pr list --head "${BRANCH}" --base main --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "${EXISTING_PR}" ]]; then
+            gh pr edit "${EXISTING_PR}" --title "${PR_TITLE}" --body "${PR_BODY}"
+            echo "Updated existing PR #${EXISTING_PR}"
+          else
+            gh pr create --base main --head "${BRANCH}" --title "${PR_TITLE}" --body "${PR_BODY}"
+          fi
+
+  # ==========================================
+  # 3. Fallback: direct server-side apply + rollback loop
+  # ==========================================
+  fallback-kubectl-deploy:
+    name: Fallback kubectl deploy (Brev)
+    needs: verify-ghcr-images
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'direct-kubectl'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      TARGET_TAG: ${{ github.event.inputs.image_tag || github.sha }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Install kubectl
+        uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        with:
+          version: v1.31.0
+
+      - name: Apply Brev overlay and verify rollouts (undo on failure)
+        env:
+          KUBECONFIG_BREV_B64: ${{ secrets.KUBECONFIG_BREV_B64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${KUBECONFIG_BREV_B64:-}" ]]; then
+            echo "::error::Secret KUBECONFIG_BREV_B64 is not configured; direct-kubectl deployment cannot run."
+            exit 1
+          fi
+          if [[ ! "${TARGET_TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Invalid image tag: '${TARGET_TAG}'"
+            exit 1
+          fi
+          mkdir -p "${RUNNER_TEMP}/kube"
+          echo "${KUBECONFIG_BREV_B64}" | base64 -d > "${RUNNER_TEMP}/kube/config"
+          chmod 600 "${RUNNER_TEMP}/kube/config"
+          export KUBECONFIG="${RUNNER_TEMP}/kube/config"
+
+          DATA_FILE="k8s/overlays/brev/data/kustomization.yaml"
+          PLATFORM_FILE="k8s/overlays/brev/platform/kustomization.yaml"
+          sed -i -E "s|^([[:space:]]*newTag:[[:space:]]*).*$|\1${TARGET_TAG}|" "${DATA_FILE}" "${PLATFORM_FILE}"
+
+          kubectl apply --server-side --force-conflicts -k k8s/overlays/brev
+
+          SERVICES=(api-gateway auth-service customer-service transaction-service risk-service notification-service audit-service ml-serving)
+          for svc in "${SERVICES[@]}"; do
+            echo "Waiting for deployment/${svc}..."
+            if ! kubectl -n platform rollout status "deployment/${svc}" --timeout=180s; then
+              echo "::error::Rollout failed for ${svc}; executing kubectl rollout undo."
+              kubectl -n platform rollout undo "deployment/${svc}"
+              kubectl -n platform rollout status "deployment/${svc}" --timeout=180s || true
+              exit 1
+            fi
+          done
+          echo "All platform Deployments rolled out successfully."
