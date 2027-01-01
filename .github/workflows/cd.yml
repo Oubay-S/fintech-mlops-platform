@@ -146,7 +146,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           BRANCH="gitops/brev-images-${SHORT_TAG}"
           git checkout -B "${BRANCH}"
-          git add "${DATA_FILE}" "${PLATFORM_FILE}"
+          git add -f "${DATA_FILE}" "${PLATFORM_FILE}"
           git commit -m "chore(deploy): pin Brev images to ${SHORT_TAG}"
 
           gh auth setup-git
