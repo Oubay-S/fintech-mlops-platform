@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "GHCR image tag (full commit SHA) to deploy; defaults to main HEAD"
+        description: "GHCR image tag (full commit SHA) to deploy; defaults to latest published main ancestor"
         required: false
         default: ""
         type: string
@@ -45,17 +45,19 @@ jobs:
     permissions:
       contents: read
       packages: read
+    outputs:
+      target_tag: ${{ steps.resolve.outputs.target_tag }}
     env:
-      TARGET_TAG: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.event.inputs.image_tag || github.sha }}
+      # Only an explicit workflow_dispatch input bypasses the ancestor lookup.
+      REQUESTED_TAG: ${{ github.event.inputs.image_tag }}
+      START_REF: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'HEAD' }}
     steps:
-      - name: Validate target tag format
-        run: |
-          set -euo pipefail
-          if [[ ! "${TARGET_TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
-            echo "::error::Invalid image tag: '${TARGET_TAG}'"
-            exit 1
-          fi
-          echo "Verifying images tagged: ${TARGET_TAG}"
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -64,23 +66,53 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check all 9 images exist in GHCR
+      - name: Resolve target tag with all 9 GHCR images
+        id: resolve
         run: |
           set -euo pipefail
           SERVICES=(api-gateway auth-service customer-service transaction-service risk-service notification-service audit-service ml-serving mlflow)
-          missing=0
-          for svc in "${SERVICES[@]}"; do
-            image="ghcr.io/oubay-s/fintech-${svc}:${TARGET_TAG}"
-            if docker manifest inspect "${image}" >/dev/null 2>&1; then
-              echo "OK ${image}"
-            else
-              echo "::error::Missing GHCR image: ${image}"
-              missing=1
+          check_tag() {
+            local tag="$1"
+            if [[ ! "${tag}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              return 1
             fi
-          done
-          if [[ "${missing}" -ne 0 ]]; then
+            for svc in "${SERVICES[@]}"; do
+              if ! docker manifest inspect "ghcr.io/oubay-s/fintech-${svc}:${tag}" >/dev/null 2>&1; then
+                return 1
+              fi
+            done
+            return 0
+          }
+
+          RESOLVED=""
+          if [[ -n "${REQUESTED_TAG:-}" ]]; then
+            if check_tag "${REQUESTED_TAG}"; then
+              RESOLVED="${REQUESTED_TAG}"
+            else
+              echo "::error::Requested image tag has missing GHCR images: ${REQUESTED_TAG}"
+              exit 1
+            fi
+          else
+            # k8s/docs-only main commits do not trigger docker-publish (path
+            # filters in ci.yml); reuse the most recent first-parent ancestor
+            # commit for which all 9 images exist.
+            while read -r candidate; do
+              if check_tag "${candidate}"; then
+                RESOLVED="${candidate}"
+                if [[ "${candidate}" != "${START_REF}" ]]; then
+                  echo "::notice::No GHCR images for ${START_REF}; reusing latest published ancestor ${candidate}"
+                fi
+                break
+              fi
+            done < <(git rev-list --first-parent -n 30 "${START_REF}")
+          fi
+
+          if [[ -z "${RESOLVED}" ]]; then
+            echo "::error::No commit among the 30 most recent first-parent ancestors has all 9 GHCR images."
             exit 1
           fi
+          echo "Resolved target image tag: ${RESOLVED}"
+          echo "target_tag=${RESOLVED}" >> "${GITHUB_OUTPUT}"
 
   # ==========================================
   # 2. GitOps: open/update a PR pinning overlays/brev tags
@@ -97,7 +129,7 @@ jobs:
       contents: write
       pull-requests: write
     env:
-      TARGET_TAG: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.event.inputs.image_tag || github.sha }}
+      TARGET_TAG: ${{ needs.verify-ghcr-images.outputs.target_tag }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout main
@@ -178,7 +210,7 @@ jobs:
     permissions:
       contents: read
     env:
-      TARGET_TAG: ${{ github.event.inputs.image_tag || github.sha }}
+      TARGET_TAG: ${{ needs.verify-ghcr-images.outputs.target_tag }}
     steps:
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

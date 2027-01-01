@@ -61,10 +61,13 @@ spec:
               encoded_password="$(python -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["MLFLOW_DB_PASSWORD"], safe=""))')"
               backend_store_uri="postgresql://mlflow_user:${encoded_password}@postgres:5432/mlflow"
               artifact_root="s3://${MINIO_BUCKET}/"
+              # MLflow 3.x enables a localhost-only host-header security middleware;
+              # allow the in-cluster service hosts and pod-IP probes (ClusterIP only).
               exec mlflow server \
                 --host 0.0.0.0 \
                 --port 5000 \
                 --workers 2 \
+                --allowed-hosts "*" \
                 --backend-store-uri "$backend_store_uri" \
                 --default-artifact-root "$artifact_root"
           ports:
