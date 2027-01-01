@@ -88,6 +88,14 @@ management:
       show-details: when-authorized
       probes:
         enabled: true
+      group:
+        readiness:
+          include: readinessState,db
   metrics:
     tags:
       service: ${spring.application.name}
+
+logging:
+  structured:
+    format:
+      console: ${LOGGING_STRUCTURED_FORMAT:com.fintech.platform.observability.FintechJsonLogFormatter}
