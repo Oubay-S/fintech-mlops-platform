@@ -3,6 +3,7 @@ package com.fintech.platform;
 import com.fintech.platform.correlation.CorrelationIdFilter;
 import com.fintech.platform.error.GlobalExceptionHandler;
 import com.fintech.platform.observability.ObservabilityConfig;
+import com.fintech.platform.observability.UserMdcFilter;
 import com.fintech.platform.outbox.HttpOutboxPublisher;
 import com.fintech.platform.outbox.OutboxPoller;
 import com.fintech.platform.outbox.OutboxService;
@@ -35,6 +36,16 @@ public class PlatformStarterAutoConfiguration {
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     @Import({CorrelationIdFilter.class, GlobalExceptionHandler.class})
     static class ServletWebConfiguration {
+    }
+
+    /**
+     * Populates hashed userId in MDC after Spring Security resolves the authenticated principal.
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    @ConditionalOnClass(name = "org.springframework.security.core.context.SecurityContextHolder")
+    @Import(UserMdcFilter.class)
+    static class ServletUserMdcConfiguration {
     }
 
     /**

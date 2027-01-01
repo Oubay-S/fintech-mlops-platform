@@ -59,3 +59,8 @@ management:
   metrics:
     tags:
       service: ${spring.application.name}
+
+logging:
+  structured:
+    format:
+      console: ${LOGGING_STRUCTURED_FORMAT:com.fintech.platform.observability.FintechJsonLogFormatter}
