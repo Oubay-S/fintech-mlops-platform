@@ -146,7 +146,7 @@ Implement the **Risk Service** evaluating incoming financial transactions throug
    - **R2:** ML service down, timeout, or circuit open -> `PENDING_REVIEW` with `degraded=true`
    - **R3:** Prediction set = `{fraud}` -> `REJECTED` (`MODEL_HIGH_RISK`)
    - **R4:** Prediction set = `{legit, fraud}` or empty -> `PENDING_REVIEW` (`MODEL_UNCERTAIN`)
-   - **R5:** Prediction set = `{legit}` and amount / sender_old_balance >= 0.95 -> `PENDING_REVIEW` (`BALANCE_RATIO_HIGH`)
+   - **R5:** Prediction set = `{legit}` and amount >= high threshold -> `PENDING_REVIEW` (`AMOUNT_HIGH`)
    - **R6:** Prediction set = `{legit}` -> `APPROVED`
 2. **Resilience4j Configuration (Risk -> ML Serving):**
    - Connect timeout 500ms, Read timeout 1500ms, 1 retry on 5xx.

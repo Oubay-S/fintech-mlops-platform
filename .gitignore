@@ -109,6 +109,3 @@ Desktop.ini
 #MLSERVING&MlOps roadmap file
 MLOPS_SERVING_ROADMAP.md
 MLOPS_ROLE_PLAN.md
-# Role 4 load-test outputs (keep .gitkeep)
-ml/load-tests/results/*
-!ml/load-tests/results/.gitkeep
