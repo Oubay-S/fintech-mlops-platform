@@ -6,13 +6,13 @@
 
 ---
 
-## 1. Registry Format & MLflow 2.16.2 Compatibility Contract
+## 1. Registry Format & MLflow 3.11.1 Compatibility Contract
 
 We use **Format B (`sklearn.pipeline.Pipeline` + `uncertainty_config.json` + `statistical_validation.json`)** as the canonical MLflow Registry contract:
 
 1. **`model/` (MLflow `sklearn` flavor, `cloudpickle` serialization):**
    - A fitted `sklearn.pipeline.Pipeline` whose first step is `ml.common.preprocessing.build_preprocessor()` (`ColumnTransformer` over the 10 columns produced by `build_features()`, outputting the 14 transformed features: 9 numeric + 5 one-hot) and whose final step is the calibrated `XGBClassifier` exposing `.predict_proba(X)`.
-   - **Important MLflow 2.16.2 Server Compatibility Note:** Newer MLflow 3.x clients call `/api/2.0/mlflow/logged-models` inside `mlflow.sklearn.log_model()`, which returns `HTTP 404` against MLflow `v2.16.2` servers. To remain compatible across both MLflow 2.x and 3.x clients, save locally with `cloudpickle` and upload via `mlflow.log_artifacts` + `client.create_model_version` (as implemented in [`ml/pipeline/populate_mlflow.py`](ml/pipeline/populate_mlflow.py)):
+   - **Important MLflow Server Compatibility Note (upgraded to `v3.11.1` in #63):** MLflow 3.x clients call `/api/2.0/mlflow/logged-models` inside `mlflow.sklearn.log_model()`, which returns `HTTP 404` against old MLflow `v2.16.2` servers. The pipeline keeps saving locally with `cloudpickle` and uploading via `mlflow.log_artifacts` + `client.create_model_version` (as implemented in [`ml/pipeline/populate_mlflow.py`](ml/pipeline/populate_mlflow.py)) so the contract stays transport-compatible across server versions:
      ```python
      with tempfile.TemporaryDirectory(prefix="mlflow_model_") as tmp_dir:
          model_dir = os.path.join(tmp_dir, "model")

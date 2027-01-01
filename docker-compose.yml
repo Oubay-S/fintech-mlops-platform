@@ -113,7 +113,7 @@ services:
 
   mlflow:
     build: ./infra/docker/mlflow
-    image: fintech-mlflow:v2.16.2
+    image: fintech-mlflow:v3.11.1
     container_name: fintech-mlflow
     environment:
       MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:-changeme_mlflow}
