@@ -204,23 +204,29 @@ v1.37.4+k3s1, ingress-nginx, metrics-server) with branch
 `feat/role3-k8s-infra-hardening`:
 
 - **Secrets**: `data/rabbitmq-credentials` and `platform/platform-service-secrets` use
-  non-`guest` user `fintech`; `rabbitmq-0` runs `1/1 Running` without `CrashLoopBackOff` and
-  platform services authenticate to AMQP.
-- **MLflow**: runs with `--workers 2` and `limits.memory: 768Mi`; no `OOMKilled` after
-  bootstrap/restart (seeded model promoted to `@production`).
-- **Data layer**: `postgres-0`, `minio-0`, `rabbitmq-0`, `mailpit`, `mlflow` all `Running` /
-  `Completed` init jobs, no `CrashLoopBackOff` or `OOMKilled`.
-- **Platform**: `api-gateway` + 6 Spring backends + `ml-serving` all ready; HPA
-  `kubectl get hpa -n platform` reports live CPU percentages (e.g. `api-gateway` 6%,
-  `risk-service` 10%, `transaction-service` 16%, target 60%, metrics-server functional).
+  non-`guest` user `fintech`; the `rabbitmq-0` PVC (`rabbitmq-data-rabbitmq-0`, previously in
+  `CrashLoopBackOff` with a bad `.erlang.cookie` permission) was recreated in isolation while
+  Postgres/MinIO PVCs were untouched. `rabbitmqctl list_users` shows `fintech [administrator]`
+  and `rabbitmqctl list_connections` shows 6 `running` AMQP connections authenticated as
+  `fintech` from the platform services.
+- **MLflow**: runs with `--workers 2` and `limits.memory: 768Mi` (verified in the Deployment
+  spec after rollout); `1/1 Running`, no `OOMKilled` after restart.
+- **Data layer**: `postgres-0`, `minio-0`, `rabbitmq-0`, `mlflow`, `mailpit`,
+  `postgres-exporter` all `1/1 Running`; init/seed Jobs `Completed`; **0 pod in
+  `CrashLoopBackOff`, `OOMKilled` or `Error`** across `data`, `platform`, `monitoring`.
+- **Platform**: `api-gateway` + 6 Spring backends + `ml-serving` all ready (six Spring
+  Deployments rolled out after the RabbitMQ secret update); `kubectl get hpa -n platform`
+  reports live CPU percentages (`api-gateway` 5%, `ml-serving` 0%, `risk-service` 5%,
+  `transaction-service` 30%, target 60%, metrics-server functional).
+- **Backpressure**: `RISK_REVIEW_MAX_OPEN=500` present in `platform-config` and observed in
+  the running `risk-service` pod environment (`RISK_REVIEW_MAX_OPEN=500`).
 - **Monitoring**: `kube-prometheus-stack` (`values-prod.yaml`) deployed with Prometheus 10Gi,
-  Grafana 2Gi and Alertmanager 2Gi PVCs `Bound`; **14/14 fintech Prometheus targets UP**
-  (`api-gateway:8080`, `auth-service:8081`, `customer-service:8082`,
-  `transaction-service:8083` x3, `risk-service:8084` x3, `notification-service:8085`,
-  `audit-service:8086`, `ml-serving:8000` x2, `postgres-exporter:9187`), 4 FinTech Grafana
+  Grafana 2Gi and Alertmanager 2Gi PVCs `Bound`; **all active fintech Prometheus targets UP
+  (10/10, 0 down, 0 unknown at the current 1-replica HPA minimum — 14/14 when replicas scale
+  to 3)** covering `api-gateway:8080`, `auth-service:8081`, `customer-service:8082`,
+  `transaction-service:8083`, `risk-service:8084`, `notification-service:8085`,
+  `audit-service:8086`, `ml-serving:8000`, `postgres-exporter:9187`; 4 FinTech Grafana
   dashboards loaded, Alertmanager E2E alert received in Mailpit.
-- **Backpressure**: `RISK_REVIEW_MAX_OPEN=500` present in `platform-config` and Compose
-  `risk-service` environment.
 - **Ingress**: `kubectl get ingress -n platform` exposes `fintech-ingress` (`/api` →
   `api-gateway:8080`, `/` → `frontend:80`, no rewrite — D2 preserved).
-- **`kubectl top nodes`**: reports node CPU/memory usage (metrics-server healthy).
+- **`kubectl top nodes`**: reports `fintech-k3s` CPU 15% / memory 23% (metrics-server healthy).
