@@ -208,6 +208,14 @@ jobs:
             build-args: |
               SERVICE=audit-service
               SERVICE_PORT=8086
+          - service: api-gateway
+            port: 8080
+            context: services
+            file: infra/docker/services/Dockerfile
+            trivy-exit-code: 1
+            build-args: |
+              SERVICE=api-gateway
+              SERVICE_PORT=8080
           - service: ml-serving
             port: 8000
             context: .
@@ -335,6 +343,13 @@ jobs:
             build-args: |
               SERVICE=audit-service
               SERVICE_PORT=8086
+          - service: api-gateway
+            port: 8080
+            context: services
+            file: infra/docker/services/Dockerfile
+            build-args: |
+              SERVICE=api-gateway
+              SERVICE_PORT=8080
           - service: ml-serving
             port: 8000
             context: .

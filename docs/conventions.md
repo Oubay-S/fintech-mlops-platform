@@ -58,7 +58,7 @@ In accordance with Section 11 of Conception Plan V2.3, all money amounts operate
   - **Regular Customers:** `1,000,000.00` credited upon registration via `TOPUP` ledger entry.
   - **Cash Agents (`accountKind = AGENT`):** `0.00` initial balance.
 - **Transfer Limits (`app.transfer.max-amount`):** `10,000,000.00`.
-- **Near-Drain Ratio Threshold (`risk.policy.review-balance-ratio`):** Default `0.8` (ratio of $\text{amount} \div \text{sender\_old\_balance} \ge 0.8$ triggers near-drain rule R5 review).
+- **Near-Drain Ratio Threshold (`risk.policy.review-balance-ratio`):** Default `0.95` (ratio of $\text{amount} \div \text{sender\_old\_balance} \ge 0.95$ triggers near-drain rule R5 review).
 - **Core Operations:**
   - `TRANSFER`: Customer to customer.
   - `CASH_OUT`: Customer to Cash Agent (`accountKind = AGENT`). Both are **core MUST** operations.
@@ -147,12 +147,12 @@ The Risk Service owns the final binding decision; ML `action` is a suggestion on
 | **R2** | ML service unavailable, timeout (> 1500 ms / retry exhausted), circuit breaker open, or invalid response | `PENDING_REVIEW` (`degraded=true`) | `SERVICE_DEGRADED` |
 | **R3** | Model prediction set is `{fraud}` | `REJECTED` | `MODEL_HIGH_RISK` |
 | **R4** | Model prediction set is uncertain (`{legit, fraud}` or `{}`) | `PENDING_REVIEW` | `MODEL_UNCERTAIN` |
-| **R5** | Model `{legit}` BUT near-drain ratio `amount ÷ sender_old_balance ≥ risk.policy.review-balance-ratio` (default `0.8`) | `PENDING_REVIEW` | `BALANCE_RATIO_HIGH` |
+| **R5** | Model `{legit}` BUT near-drain ratio `amount ÷ sender_old_balance ≥ risk.policy.review-balance-ratio` (default `0.95`) | `PENDING_REVIEW` | `BALANCE_RATIO_HIGH` |
 | **R6** | Model `{legit}` AND balance ratio `< risk.policy.review-balance-ratio` | `APPROVED` | `none` |
 
 > **Near-Drain Rule (R5) Notes:**
-> - Catches transfers where the model is confident the transaction is legitimate, but the transfer drains a large share of the sender's balance (`amount ÷ sender_old_balance ≥ risk.policy.review-balance-ratio`, default `0.8`).
-> - A full 100% balance drain is typically caught by R3 (`MODEL_HIGH_RISK`), while uncertain cases go to R4 (`MODEL_UNCERTAIN`). R5 specifically catches transfers of roughly 80–99% of the balance that the model approves.
+> - Catches transfers where the model is confident the transaction is legitimate, but the transfer drains a large share of the sender's balance (`amount ÷ sender_old_balance ≥ risk.policy.review-balance-ratio`, default `0.95`).
+> - A full 100% balance drain is typically caught by R3 (`MODEL_HIGH_RISK`), while uncertain cases go to R4 (`MODEL_UNCERTAIN`). R5 specifically catches transfers of roughly 95–99% of the balance that the model approves.
 > - R5 is **rule-driven, not model-driven**, ensuring analyst queue activity even when the ML model is highly sharp.
 > - The ratio uses the same `sender_old_balance` sent to ML Serving (no extra calls needed).
 > - The property is configurable; if unset, R5 is disabled.
@@ -212,10 +212,10 @@ Every service must provide health endpoints adhering to Kubernetes lifecycle req
 ## 8. Deterministic Triggers for Demos and E2E Tests
 
 To ensure automated Playwright E2E tests and live demonstrations are 100% reproducible:
-- **`APPROVED` trigger:** A partial transfer with amount well below 80% of sender's balance (`amount ÷ sender_old_balance < 0.8`) to a known receiver.
+- **`APPROVED` trigger:** A partial transfer with amount well below 95% of sender's balance (`amount ÷ sender_old_balance < 0.95`) to a known receiver.
 - **`REJECTED` trigger:** A transfer of the **entire balance** to a new receiver (*drain pattern*, triggers `MODEL_HIGH_RISK` via R3).
 - **`PENDING_REVIEW` trigger:**
-  - *Rule-driven (Near-Drain):* A transfer taking $\ge 80\%$ (e.g. ~85%) of sender's balance that the model approves (`BALANCE_RATIO_HIGH`, R5).
+  - *Rule-driven (Near-Drain):* A transfer taking $\ge 95\%$ (e.g. ~97%) of sender's balance that the model approves (`BALANCE_RATIO_HIGH`, R5).
   - *Resilience-driven:* Any transfer executed while the ML service/stub is stopped (`SERVICE_DEGRADED`, R2).
 
 ---

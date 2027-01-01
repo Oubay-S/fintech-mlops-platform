@@ -30,6 +30,8 @@ def test_package_config_matches_contract() -> None:
     assert config.feature_names == list(CONTRACT_FEATURES + DERIVED_FEATURES)
     assert config.confidence_level == 0.99
     assert config.method == "mondrian_conformal"
+    assert config.metrics_summary["review_balance_ratio"] == 0.95
+    assert config.metrics_summary["expected_review_rate"] <= 0.05
 
 
 def test_parity_fixture_is_complete_and_consistent() -> None:
@@ -75,11 +77,12 @@ def test_prediction_set_matches_fixture_expectations() -> None:
 def test_model_card_reflects_final_metrics() -> None:
     card = (PACKAGE / "model_card.md").read_text()
     config = UncertaintyConfig.load(PACKAGE / "uncertainty_config.json")
-    assert "1.322%" in card
-    assert "0.935%" in card
-    assert "0.387%" in card
+    m = config.metrics_summary
+    assert "0.95" in card
+    assert f"{float(m['expected_review_rate']) * 100:.3f}%" in card
+    assert f"{float(m['model_uncertain_rate']) * 100:.3f}%" in card
+    assert f"{float(m['balance_ratio_high_rate']) * 100:.3f}%" in card
     assert "98.47%" in card
-    assert f"{float(config.metrics_summary['expected_review_rate']) * 100:.3f}%" in card
 
 
 def test_to_contract_frame_drops_extras_and_rejects_partial() -> None:
