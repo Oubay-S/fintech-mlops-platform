@@ -161,7 +161,8 @@ class PlatformUser(HttpUser):
         self.gen = 0
 
     def on_stop(self) -> None:
-        if getattr(self, "sender", None) and not SENDERS.full():
+        if getattr(self, "sender", None) and self.sender and not SENDERS.full():
+            self.sender["balance"] = self.balance
             SENDERS.put(self.sender)
 
     def _refresh_balance(self) -> None:
