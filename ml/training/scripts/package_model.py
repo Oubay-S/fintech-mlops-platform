@@ -171,14 +171,14 @@ def _ms(value) -> str:
 
 def model_card(config: UncertaintyConfig, generated_at: str) -> str:
     m = config.metrics_summary
-    r5 = m.get("r5_threshold_validated")
-    r5_label = f"{float(r5):,.0f}" if r5 is not None else "500,000"
+    r5 = m.get("review_balance_ratio")
+    r5_label = f"{float(r5):.2f} (near-drain ratio)" if r5 is not None else "0.95 (near-drain ratio)"
     return f"""# Model Card — `fraud-detector`
 
 **Generated:** {generated_at} · **Owner:** ML Training (Role 4)
 **Algorithm:** {config.algorithm} · **Contract:** feature list v{config.feature_list_version}
 **Conformal:** {config.method}, {config.confidence_level:.0%} confidence
-**R5 threshold:** {r5_label}
+**R5 rule:** `{{legit}}` and amount / sender_old_balance ≥ {r5_label}
 
 ## Intended use
 
@@ -209,13 +209,14 @@ not validated for real money or real-world fraud.**
 | Hard-subset recall | {_num(m.get("hard_subset_recall"))} |
 | Expected review rate | {_pct(m.get("expected_review_rate"))} |
 | Model-uncertain rate | {_pct(m.get("model_uncertain_rate"))} |
-| Amount-high rate | {_pct(m.get("amount_high_rate"))} |
+| Near-drain (R5) rate | {_pct(m.get("balance_ratio_high_rate"))} |
 | Inference p95 | {_ms(m.get("inference_p95_ms"))} |
 
 ## Decision policy
 
-R3 `{{fraud}}` → reject; R4 `{{legit,fraud}}`/`[]` → review; R5 `{{legit}}` +
-amount ≥ threshold → review; R6 `{{legit}}` → approve. The R5 share is
+R3 `{{fraud}}` → reject; R4 `{{legit,fraud}}`/`[]` → review; R5 `{{legit}}` and
+`amount / sender_old_balance ≥ review_balance_ratio` → review (`BALANCE_RATIO_HIGH`);
+R6 `{{legit}}` → approve. The R5 share is
 rule-driven; the R4 share is model-driven. No legitimate test transaction was
 rejected in R3; all app-valid test frauds were caught.
 
@@ -223,8 +224,9 @@ rejected in R3; all app-valid test frauds were caught.
 
 1. **PaySim trivial rule:** `amount == sender_old_balance` is 100% fraud and
    covers ~98% of frauds. The headline is the simulator, not model capability.
-2. **Legitimate full drain:** a whole-balance transfer is rejected by R3; V2.2
-   uses it as the demo fraud case. The legitimate-user UX is open.
+2. **Legitimate full drain:** a whole-balance transfer is rejected by R3; V2.3
+   uses it as the demo fraud case. Near-drain R5 covers 95–99% of balance at
+   ratio 0.95; the legitimate-user UX is open.
 3. **App-valid selection bias:** `available >= amount` removes ~90% of PaySim
    rows; the app-valid fraud rate is ~2.9%, not the full-serving 0.297%.
 4. **Temporal drift:** the late-period fraud rate is ~7.36%; conformal fraud

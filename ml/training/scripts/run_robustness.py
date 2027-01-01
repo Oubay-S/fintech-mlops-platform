@@ -1,7 +1,7 @@
 """Temporal and destination-disjoint robustness evaluation (Role 4).
 
 The app-valid random benchmark is the primary protocol. This script adds the
-two splits V2.2 §24.2 asks for:
+two splits V2.3 §24.2 asks for:
 
 - **Temporal:** train on earlier `step`s, test on later `step`s (no hour
   overlap). Quantifies the drift; the fraud rate rises sharply late in PaySim.
@@ -11,7 +11,7 @@ two splits V2.2 §24.2 asks for:
 
 For each split the XGBoost contract model is trained on serving-consistent
 balances, calibrated with Mondrian split conformal at 99%, and evaluated with
-the R1–R6 policy at the V2.2 provisional R5 = 500,000.
+the R1–R6 policy with the V2.3 near-drain R5 ratio (default 0.95).
 
 Run from the repository root:
 
@@ -52,7 +52,7 @@ DEFAULT_POPULATION = ML_DIR / "data" / "processed" / "populations" / "app_valid.
 DEFAULT_CONFIG = ML_DIR / "training" / "configs" / "benchmark.yaml"
 DEFAULT_REPORT = ML_DIR / "training" / "docs" / "robustness_report.md"
 DEFAULT_METRICS = ML_DIR / "training" / "results" / "robustness_metrics.json"
-R5 = 500_000.0
+R5_RATIO = 0.95
 CONFIDENCE = 0.99
 
 
@@ -93,6 +93,7 @@ def evaluate(
     x_test = build_features(test_df)
     y_test = build_target(test_df).to_numpy()
     amounts = test_df["amount"].to_numpy()
+    old_balances = test_df["oldbalanceOrg"].to_numpy()
 
     model = make_model("xgb", benchmark["models"]["xgb"], y_fit, seed)
     pipeline = Pipeline(
@@ -123,7 +124,7 @@ def evaluate(
     )
     sets = [tuple(prediction_set(float(p), config)) for p in p_test]
     coverage = coverage_mix(y_test, sets)
-    mix = decision_mix(y_test, sets, amounts, R5)
+    mix = decision_mix(y_test, sets, amounts, old_balances, R5_RATIO)
     test_metrics = metrics_at(y_test, p_test)
     rule_mask = (test_df["amount"] == test_df["oldbalanceOrg"]).to_numpy()
     hard_mask = ~rule_mask
@@ -159,7 +160,7 @@ def write_report(rows: list[dict], path: Path) -> None:
         "# Temporal + Destination-Disjoint Robustness — Role 4",
         "",
         "**Model:** XGBoost, contract protocol, serving-consistent balances  ",
-        f"**Conformal:** Mondrian {CONFIDENCE:.0%}; **R5:** {R5:,.0f} (V2.2 provisional)",
+        f"**Conformal:** Mondrian {CONFIDENCE:.0%}; **R5:** near-drain ratio ≥ {R5_RATIO:.2f} (`BALANCE_RATIO_HIGH`)",
         "",
         "## Splits",
         "",
@@ -201,9 +202,9 @@ def write_report(rows: list[dict], path: Path) -> None:
 
     lines += [
         "",
-        "## R1–R6 decision mix (R5 = 500,000)",
+        f"## R1–R6 decision mix (R5 near-drain ratio = {R5_RATIO:.2f})",
         "",
-        "| Split | R3 rejected | R4 model-uncertain | R5 amount-high | R6 approved | Review | Model-driven | Rule-driven | Frauds caught / missed | Legit in R3 |",
+        "| Split | R3 rejected | R4 model-uncertain | R5 near-drain | R6 approved | Review | Model-driven | Rule-driven | Frauds caught / missed | Legit in R3 |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for row in rows:
@@ -226,7 +227,7 @@ def write_report(rows: list[dict], path: Path) -> None:
         "- The app-valid filter (`amount <= sender_old_balance`) is a biased serving proxy; the primary",
         "  random split is in `conformal_decision_report.md`.",
         "- The app-valid hard subset is small (~31 frauds per test); treat hard-recall differences as noisy.",
-        "- R5 500,000 is rule-driven; the review rate can move under drift even if the model is stable.",
+        "- R5 is the V2.3 near-drain rule; the review rate can move under drift even if the model is stable.",
         "",
     ]
     path.write_text("\n".join(lines))

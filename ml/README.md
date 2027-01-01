@@ -65,7 +65,7 @@ python -m ml.training.scripts.run_benchmark --population app_valid_sample_100k -
 python -m ml.training.scripts.run_robustness
 
 # Mondrian conformal + R1–R6 decision mix (--log-mlflow registers @candidate; the gate promotes)
-python -m ml.training.scripts.run_conformal --model xgb --confidence 0.99 --r5 500000 --r5-alt 324610
+python -m ml.training.scripts.run_conformal --model xgb --confidence 0.99 --r5-ratio 0.95 --r5-ratio-alt 0.96
 
 # export PCA / t-SNE / UMAP JSON for GET /viz/{method}
 python -m ml.visualization.export_embeddings
@@ -86,7 +86,7 @@ pytest ml/training/tests -q
 
 ## Contract
 
-The frozen `/predict` feature contract is `ml/training/docs/feature_list_v1.md` (v1.2, 29 Oct). It defines the six app fields, the four derived features, the call timing (one score at transfer creation; no preview/fingerprint), and the evaluation protocol.
+The frozen `/predict` feature contract is `ml/training/docs/feature_list_v1.md` (v1.2, 29 Oct; V2.3 R5 near-drain ratio 0.95). It defines the six app fields, the four derived features, the call timing (one score at transfer creation; no preview/fingerprint), and the evaluation protocol.
 
 ## MLflow artifact contract (Role 4 → Role 5)
 
