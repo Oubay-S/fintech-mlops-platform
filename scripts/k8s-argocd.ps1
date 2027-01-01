@@ -99,11 +99,28 @@ if (-not $SkipInstall) {
         'apply', '--namespace', $Namespace, '--server-side', '--force-conflicts', '-f', $installUrl
     ) -FailureMessage "Failed to apply Argo CD $ArgoCdVersion install manifest"
 
+    # Argo CD v3.6 enables server-side diff by default; its dry-run apply fails
+    # on immutable batch/v1 Jobs with server-injected labels. Use client-side
+    # diff while keeping ServerSideApply=true at sync time (Jobs override via
+    # the per-resource ServerSideApply=false annotation in overlays/brev/data).
+    Invoke-CommandChecked -Executable 'kubectl' -Arguments @(
+        '--namespace', $Namespace, 'patch', 'configmap', 'argocd-cmd-params-cm', '--type=merge',
+        '-p', '{"data":{"controller.diff.server.side":"false"}}'
+    ) -FailureMessage 'Failed to disable Argo CD server-side diff'
+
     if (-not $SkipWait) {
         Write-Host 'Waiting for deployment/argocd-server...'
         Invoke-CommandChecked -Executable 'kubectl' -Arguments @(
             '--namespace', $Namespace, 'rollout', 'status', 'deployment/argocd-server', '--timeout=420s'
         ) -FailureMessage 'Timed out waiting for argocd-server rollout'
+
+        Write-Host 'Waiting for statefulset/argocd-application-controller...'
+        Invoke-CommandChecked -Executable 'kubectl' -Arguments @(
+            '--namespace', $Namespace, 'rollout', 'restart', 'statefulset/argocd-application-controller'
+        ) -FailureMessage 'Failed to restart argocd-application-controller'
+        Invoke-CommandChecked -Executable 'kubectl' -Arguments @(
+            '--namespace', $Namespace, 'rollout', 'status', 'statefulset/argocd-application-controller', '--timeout=240s'
+        ) -FailureMessage 'Timed out waiting for argocd-application-controller rollout'
     }
 }
 
