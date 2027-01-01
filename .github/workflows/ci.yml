@@ -431,9 +431,6 @@ jobs:
         run: ruff check ml/serving ml/pipeline
 
       - name: Ruff format check
-        # Advisory until the two Role 5 serving test files
-        # (test_monitoring_artifacts.py, test_openapi_drift.py) are formatted.
-        continue-on-error: true
         run: ruff format --check ml/serving ml/pipeline
 
       - name: Pytest

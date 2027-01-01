@@ -125,7 +125,7 @@ Risk Service sends a structured payload with `schema_version`, `request_id`, and
   - `action`: Advisory suggestion only (`ALLOW`, `BLOCK`, `HUMAN_REVIEW`). The Risk service owns the final decision.
   - `uncertainty`: Conformal prediction object containing `method`, `confidence_level`, `prediction_set` ($\subseteq \{\text{legit}, \text{fraud}\}$), and scalar `score` $\in [0, 1]$ for dashboards and alerts.
   - `model`: Metadata object identifying model `name` (strictly `fraud-detector`), `version`, and `stage`.
-  - `explanations`: Optional list of `{ feature, contribution }` computed cheaply (top 3 features from native model attributions). Model-agnostic SHAP per request is strictly forbidden as it violates the 300 ms latency budget.
+  - `explanations`: Optional list of `{ feature, contribution }` computed (best-effort linear models only; `null` for tree-based champions such as XGBClassifier) cheaply (top 3 features from native model attributions). Model-agnostic SHAP per request is strictly forbidden as it violates the 300 ms latency budget.
 - **Performance & Resilience Budget:**
   - p95 inference latency **< 300 ms** at target concurrency.
   - Risk $\to$ ML client configuration: `connectTimeout = 400ms`, `readTimeout = 1000ms`, 1 retry on connect error or 5xx (`50ms` wait), max total budget **≤ 1.5s** (`400 + 50 + 1000 = 1450ms`).
