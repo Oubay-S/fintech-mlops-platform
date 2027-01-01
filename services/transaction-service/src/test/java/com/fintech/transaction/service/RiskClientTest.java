@@ -109,7 +109,7 @@ class RiskClientTest {
     }
 
     @Test
-    @DisplayName("Returns REJECTED/SYSTEM_ERROR on 503 review-queue backpressure so Tx1 hold is cleanly released")
+    @DisplayName("Returns REJECTED/SYSTEM_ERROR and increments fintech_risk_backpressure_total on 503 with Retry-After")
     void testServiceUnavailableReleasesHold() throws IOException {
         server = HttpServer.create(new InetSocketAddress(0), 0);
         server.createContext("/internal/decisions", exchange -> {
@@ -119,7 +119,11 @@ class RiskClientTest {
         });
         server.start();
 
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        TransactionMetrics metrics = new TransactionMetrics(meterRegistry);
         StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
+        beanFactory.addBean("transactionMetrics", metrics);
+
         RiskClient client = new RiskClient(
                 new RestTemplateBuilder(),
                 "http://localhost:" + server.getAddress().getPort(),
@@ -132,6 +136,7 @@ class RiskClientTest {
         assertThat(response.decision()).isEqualTo("REJECTED");
         assertThat(response.reasonCode()).isEqualTo("SYSTEM_ERROR");
         assertThat(response.degraded()).isTrue();
+        assertThat(meterRegistry.get("fintech_risk_backpressure_total").counter().count()).isEqualTo(1.0);
     }
 
     private DecisionRequest sampleRequest() {

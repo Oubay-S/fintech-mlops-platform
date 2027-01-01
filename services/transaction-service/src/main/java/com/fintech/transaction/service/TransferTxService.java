@@ -164,6 +164,8 @@ public class TransferTxService {
                 TransferStatus.PROCESSING
         );
         transfer.setPaymentRequestId(paymentRequestId);
+        transfer.setSenderOldBalance(senderOldBalance);
+        transfer.setReceiverOldBalance(receiverOldBalance);
         transfer = transferRepository.save(transfer);
 
         // Link idempotency record to the committed transfer inside Tx1 for safe crash recovery

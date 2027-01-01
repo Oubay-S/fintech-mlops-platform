@@ -1,0 +1,63 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../../base/platform
+  - ../../../ingress
+
+labels:
+  - pairs:
+      environment: brev
+    includeSelectors: false
+
+images:
+  - name: ghcr.io/oubay-s/fintech-api-gateway
+    newTag: b5d2617e07559b0cf366ce3e58c70858fff8103c
+  - name: ghcr.io/oubay-s/fintech-auth-service
+    newTag: b5d2617e07559b0cf366ce3e58c70858fff8103c
+  - name: ghcr.io/oubay-s/fintech-customer-service
+    newTag: b5d2617e07559b0cf366ce3e58c70858fff8103c
+  - name: ghcr.io/oubay-s/fintech-transaction-service
+    newTag: b5d2617e07559b0cf366ce3e58c70858fff8103c
+  - name: ghcr.io/oubay-s/fintech-risk-service
+    newTag: b5d2617e07559b0cf366ce3e58c70858fff8103c
+  - name: ghcr.io/oubay-s/fintech-notification-service
+    newTag: b5d2617e07559b0cf366ce3e58c70858fff8103c
+  - name: ghcr.io/oubay-s/fintech-audit-service
+    newTag: b5d2617e07559b0cf366ce3e58c70858fff8103c
+  - name: ghcr.io/oubay-s/fintech-ml-serving
+    newTag: b5d2617e07559b0cf366ce3e58c70858fff8103c
+
+# Brev single-node profile: start at 1 replica, let HPA scale 1-3.
+# No external TLS terminator yet -> trust proxy headers stays false.
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      namespace: platform
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      group: autoscaling
+      version: v2
+      kind: HorizontalPodAutoscaler
+      namespace: platform
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 3
+  - target:
+      version: v1
+      kind: ConfigMap
+      namespace: platform
+      name: platform-config
+    patch: |-
+      - op: replace
+        path: /data/APP_GATEWAY_TRUST_PROXY_HEADERS
+        value: "false"
