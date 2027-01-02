@@ -85,7 +85,7 @@ AND created_at < :transferCreatedAt
 AND subject_id <> :currentTransferId
 ```
 
-Include `APPROVED`, `REJECTED`, `PENDING_REVIEW`, and `SERVICE_DEGRADED`; no filter on `decision`, `reason_code`, or `degraded`. Rationale: training history counts all prior card transactions; rejected/degraded attempts are observable velocity evidence; excluding them lets a fraudster retry with a fresh profile. `subject_id <> currentTransferId` prevents self-counting on reconciler retries.
+Include `APPROVED`, `REJECTED`, `PENDING_REVIEW`, and `SERVICE_DEGRADED`; no filter on `decision`, `reason_code`, or `degraded`. **Stub guardrail (Role 1, 2 Jan 2027):** synthetic stub-mode rows are excluded with `AND (ml_model_name IS NULL OR ml_model_name <> 'stub')`; real `SERVICE_DEGRADED` rows with `ml_model_name IS NULL` remain included. Rationale: training history counts all prior card transactions; rejected/degraded attempts are observable velocity evidence; excluding them lets a fraudster retry with a fresh profile. `subject_id <> currentTransferId` prevents self-counting on reconciler retries.
 
 **Source:** `risk-service` queries `risk.decisions` (`sender_id`, `amount`, `subject_type`, `transfer_type`, `created_at` already exist). Add index `idx_decisions_sender_subject_created` on `(sender_id, subject_type, created_at)`. No cross-service call to `transaction-service` is needed.
 
@@ -234,7 +234,7 @@ Reuse the nested PaySim-compatible response shape (Role 1 approved; no second DT
 |---|---|---|
 | 1 | Persist category/`productCode` in `items_json` + `itemsSummary[].productCode` | **Approved**; per-item single source; validate enum/derive; mixed-cart tie-break fixed |
 | 2 | Optional `cardNetwork`, `cardType`, `billingRegion`, `deviceInfo` | **Approved, nullable**; zero DB table/column changes; simulated metadata; OS dropdown; no real card data |
-| 3 | `buyerHistory` source and contents | **Approved**, 6 base aggregates from `risk.decisions`; include all prior decisions incl. `REJECTED`/`SERVICE_DEGRADED`; index `(sender_id, subject_type, created_at)` |
+| 3 | `buyerHistory` source and contents | **Approved**, 6 base aggregates from `risk.decisions`; include all prior decisions incl. `REJECTED`/`SERVICE_DEGRADED`; exclude stub rows (`ml_model_name='stub'`; NULL real degraded rows stay included); index `(sender_id, subject_type, created_at)` |
 | 4 | Country mapping | **Approved**: backend sends ISO; ML maps confirmed codes; unmapped non-US → `MISSING`/null v1, never 422; EDA publishes behavior |
 | 5 | `event_time` | **Approved**: `transfer.created_at` (immutable `Tx1`), not Risk receipt; `clientTimestamp` audit-only |
 | 6 | Serving topology | **Approved**: separate `ieee-cis-serving:8001`, own MLflow model/circuit breaker; PaySim `:8000` untouched |

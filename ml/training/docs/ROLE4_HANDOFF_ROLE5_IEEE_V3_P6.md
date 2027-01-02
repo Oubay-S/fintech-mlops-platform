@@ -33,8 +33,8 @@
   - SHA-256 (raw bytes): `f4960fac279c697c9c0bad88521e1e517aadda4ba2bac3eded19604e898d27d6`
 - `SHA256SUMS` inside zip root: lines `<sha256>  <relative path from bundle root>`, including `model/final_ieee_contract_model.joblib`, `uncertainty_config.json`, `parity_cases.json`, all package/code files.
 - External checksum file: `ieee-cis-fraud-detector-v1.0.0.zip.sha256` contains:
-  `3d537b0a08fe614710b2490a2a2d4fde60741519b804141e87df5b8940c3832f  ieee-cis-fraud-detector-v1.0.0.zip`
-- Zip size: 475,529 bytes; contains 23 files (model, package docs/config, metric JSONs, `ml/ieee/` code, `predict_example.py`, requirements, README, `MANIFEST.json`, `SHA256SUMS`).
+  `99f95710e113786fbd461315c3aa6ee5fea5e71aeb621f4b4ef7ab37a1512061  ieee-cis-fraud-detector-v1.0.0.zip`
+- Zip size: 475,670 bytes; contains 23 files (model, package docs/config, metric JSONs, `ml/ieee/` code, `predict_example.py`, requirements, README, `MANIFEST.json`, `SHA256SUMS`).
 - `parity_cases.json`: **9 cases** (approve cold-start, approve history, review mid-risk, reject high-risk, non-US/missing country, all-optional-nulls, unknown domain/region, high-history anomaly, product S; covers W/C/R/H/S and all 3 outcomes).
 
 ### 2.2 Artifact dict inside `.joblib` — IMPORTANT for predictor/loader
@@ -127,6 +127,16 @@ Role 1 approved **option 1** with conditions:
 - alerts remain scoped per `model_family` (PaySim ≤5%, IEEE ≤10%); customer/shop privacy unchanged.
 
 Role 4 reply: `ml/training/docs/ROLE4_REPLY_ROLE1_P5_DECISION.md`.
+
+---
+
+## 2.7 Backend V3.1 conception alignment (2 Jan 2027)
+
+Role 1 confirmed he will fold these into `APPLICATION_UPGRADE_PLAN_V3.md` — all are compatible with Role 4 and require **no ML retraining / config / package changes**:
+1. **Stub guardrail:** `app.risk.ieee-cis.mode=stub` dev/local only, disabled in demo/prod (fail-fast); stub decisions tagged `ml_model_name='stub'` and excluded from real metrics and `buyerHistory` (`AND (ml_model_name IS NULL OR ml_model_name <> 'stub')`; real `SERVICE_DEGRADED` rows with `NULL` remain included per contract v1.0). Documented in `IEEE_FEATURE_CONTRACT_V1.md`.
+2. **`billing_email_domain`:** confirmed **nullable** (`Optional[str] = None`; never 422 for null; 422 only on invalid non-string type). Matches contract v1.0 §2 and §2.5 above; Role 5 can freeze `ml/serving_ieee/schemas.py`.
+3. **Naming mapping:** `--model-family ieee` (pipeline CLI) · `IEEE_CIS` (risk `model_family`) · `ieee-cis` (MLflow `data_source` / `ieee-cis-serving:8001` service name) · `ieee-cis-fraud-detector` (registered model name) — matches our artifact/config/handoff.
+4. **Release timing:** `model-ieee-v1.0.0` remains **on hold** until Role 5's `fetch_model.py` tag-filter fix lands on `main`; PaySim seed continues resolving `model-v1.1.0`.
 
 ---
 

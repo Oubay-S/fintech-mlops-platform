@@ -16,7 +16,7 @@
 | Model / experiment | `ieee-cis-fraud-detector` / `ieee-cis-fraud-benchmark`; data source tag `ieee-cis`; dataset `ieee_cis_v1`, feature list `ieee-v1`. |
 | Release | Tag `model-ieee-v1.0.0`; asset `ieee-cis-fraud-detector-v1.0.0.zip` + `.sha256`; `fetch_model --model-family ieee` (PaySim default unchanged). |
 | `/predict` response | Reuse nested PaySim-compatible `MlPredictResponse` shape; `request_id` echoed; no second Risk DTO. |
-| Feature request | V3 approved contract: `amount`, `product_code`, `billing_email_domain`, `event_time`, nullable `billing_country`, `device_type`, optional `card_network`, `card_type`, `billing_region`, `device_info`, 6-base `buyer_history`; derived math (`amount_vs_buyer_mean`, `log_amount`, `hour_of_day`, `email_domain_frequency`) computed inside `ml/ieee/preprocessing.py`. |
+| Feature request | V3 approved contract: `amount`, `product_code`, nullable `billing_email_domain`, `event_time`, nullable `billing_country`, `device_type`, optional `card_network`, `card_type`, `billing_region`, `device_info`, 6-base `buyer_history`; derived math (`amount_vs_buyer_mean`, `log_amount`, `hour_of_day`, `email_domain_frequency`) computed inside `ml/ieee/preprocessing.py`. |
 | Nullability | All optional fields/history nullable/absent-safe; **never 422 for null/unknown optional fields**; cold-start supported. |
 | Conformal / policy | Mondrian split conformal; **E4 review ≤ 10%** approved by Backend (no R5; separate from PaySim ≤5%); final confidence after sweep. |
 | Explanations | Optional top-k signed XGBoost `pred_contribs` (analyst-only), same `{feature, contribution}` shape. |
