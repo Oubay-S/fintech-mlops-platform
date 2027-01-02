@@ -79,7 +79,9 @@ To inspect a run: GitHub Actions → `CI Quality Gate` → `SonarCloud Analysis 
 | PR #106 — SonarCloud measures | project coverage imported from JaCoCo: **48.3 %** (8 739 lines, 4 595 uncovered); 0 bugs / 0 vulnerabilities / 0 code smells; `new_blocker_violations=0`, `new_critical_violations=0` |
 | PR #107 (cross-team `services/pom.xml`) — `Backend Microservices (Java 21)` | **pass** (4m05s): JaCoCo 0.8.16 report + ≥ 70 % LINE check on `com/fintech/*/service/**` and `com/fintech/*/domain/**` green on all 9 modules; XML artifact uploaded |
 | PR #109 (throwaway, closed) — uncovered Python module | `ML & MLOps Pipeline` pass, `SonarCloud Code Analysis` pass, but **`SonarCloud Analysis & Quality Gate` fail**: `new_lines_to_cover=8`, `new_coverage=0.0 % < 70 %` (script step exit 1) |
-| First `main` CI after #106 (`23c1093`) | **Sonar way gate FAILED**: `new_coverage=63.7 % < 80 %` (1 795 new lines to cover / 579 uncovered vs the previous main analysis from 2026-12-20); this demonstrates the quality gate is blocking. Subsequent `main` analyses use this run as baseline |
+| First `main` CI after #106 (`23c1093`) | **Sonar way gate FAILED**: `new_coverage=63.7 % < 80 %` (1 795 new lines to cover / 579 uncovered vs the previous main analysis from 2026-12-20); this demonstrates the quality gate is blocking |
+| `main` `0d1b730` (k8s-only, before #110) | Failed with `new_coverage=0.0 %`: `backend-services` was skipped so no JaCoCo artifact was uploaded and Sonar overwrote main coverage with 0 % |
+| #110 fix (`7baab96`) | `backend-services` now runs on every CI trigger (Java binaries + JaCoCo artifact always present) and the scan sends `-Dsonar.projectVersion=<sha>`; the versioned analysis `7baab96` becomes the previous-version baseline for the next `main` analysis |
 | Local script fixtures | 85 % → PASS; 40 % → FAIL; 1 new Blocker → FAIL |
 
 Raw evidence (SonarCloud API JSON, job logs, PR checks, fixture outputs) is archived under `.ai/evidence/sonar-20270102/`.
