@@ -5,6 +5,8 @@ This guide explains how to start, verify, and stop the lightweight local stack:
 - **Default (`docker compose up -d`) — infrastructure only:** **PostgreSQL**, **MinIO (S3 object store)**, the **MLflow Tracking Server**, **RabbitMQ**, and **Mailpit**, consuming **under 1.4 GB of RAM**.
 - **Optional `app` profile (`docker compose --profile app up -d --build`):** adds `api-gateway` (`:8080`) and the delivered application services (`auth-service`, `customer-service`, `transaction-service`, `risk-service`, `notification-service`, `audit-service`, `ml-serving`).
 
+> **Local workstation RAM budget (updated 2027-01-02):** the workstation now has **24 GB of RAM** (up from 8 GB). The full `app` profile (infrastructure + gateway + 6 Spring services + `ml-serving`) runs comfortably locally, and local Minikube can use `--cpus=4 --memory=12288` for the complete manifests/monitoring stack. Keep Brev k3s (`fintech-k3s`, 32 GB RAM) as the CD / Argo CD / full-load validation target.
+
 > **PostgreSQL image versions (D1):** local Compose pins `postgres:15-alpine`. The Kubernetes target runs `postgres:16-alpine`. Host port is **5433**; inside the Compose/Kubernetes network PostgreSQL is always `postgres:5432`.
 
 > **Architecture boundary:** `api-gateway` (`:8080`) is the public entrance and preserves the `/api/v1/**` prefix without rewriting (it strips it only internally before forwarding). The six Spring Boot services and ML Serving remain directly reachable on their ports for local debugging, but clients should go through the gateway. `frontend/` (`:3000`) will be added once Role 2 PR #55 is merged.

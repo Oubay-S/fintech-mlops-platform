@@ -4,9 +4,12 @@ This guide covers provisioning and validating the Kubernetes cluster used by the
 Platform: the local **Minikube** target (budget workstation) and the **k3s on NVIDIA Brev**
 target (`fintech-k3s`, 32 GB RAM) used for full-stack validation, monitoring and CD.
 
-> **Hardware rule:** the local workstation has 8 GB RAM, which is not enough for the full
-> data + platform + monitoring stack. Keep Minikube for smoke tests only, and use the Brev
-> instance for complete validation (all services, Prometheus, Grafana, Alertmanager, chaos).
+> **Hardware rule (updated 2027-01-02):** the local workstation now has **24 GB RAM** (up
+> from 8 GB), which is enough to run the full data + platform + monitoring stack locally
+> (Compose `--profile app`, and Minikube with `--cpus=4 --memory=12288`). The Brev k3s
+> instance (`fintech-k3s`, 32 GB RAM) remains the target for CD / Argo CD and full-load
+> validation (all services, Prometheus, Grafana, Alertmanager, chaos). On a shared or older
+> 8 GB machine, keep Minikube for smoke tests only.
 
 ---
 
@@ -15,8 +18,8 @@ target (`fintech-k3s`, 32 GB RAM) used for full-stack validation, monitoring and
 Prerequisites: Docker Desktop (or another Docker driver), `kubectl`, `minikube`, `helm`.
 
 ```bash
-# 4 vCPU / 6 GB fits the local budget; use 12288 MB if the workstation has 24+ GB.
-minikube start --cpus=4 --memory=6144 --driver=docker --addons=ingress,metrics-server
+# 4 vCPU / 12 GB fits the upgraded 24 GB local workstation.
+minikube start --cpus=4 --memory=12288 --driver=docker --addons=ingress,metrics-server
 kubectl config use-context minikube
 
 # Verify metrics-server and node resources
@@ -43,9 +46,11 @@ Delete the smoke-test resources when done:
 kubectl delete -k k8s/base/_smoke-test
 ```
 
-> On an 8 GB workstation do **not** deploy the complete stack on Minikube: start the app with
-> `docker compose --profile app up -d --build` (see `docs/local-dev.md`) and use Brev for the
-> full Kubernetes stack.
+> With the 24 GB workstation, the complete stack (data + platform + monitoring via
+> `k8s/monitoring/values-dev.yaml`) can be deployed on Minikube using
+> `--cpus=4 --memory=12288`; alternatively start the app with
+> `docker compose --profile app up -d --build` (see `docs/local-dev.md`). Use Brev k3s for
+> CD / Argo CD and full-load validation on the 32 GB target.
 
 ---
 
@@ -129,7 +134,8 @@ pwsh ./scripts/k8s-monitoring.ps1 -ValuesFile k8s/monitoring/values-prod.yaml
 
 The script ensures the namespace and the `grafana-admin-credentials` Secret exist **before**
 running `helm upgrade --install kube-prometheus-stack --wait`, then applies `k8s/monitoring`
-server-side (values: `values-dev.yaml` for 8 GB local, `values-prod.yaml` for Brev with PVCs).
+server-side (values: `values-dev.yaml` for the local workstation with 24 GB RAM and
+conservative requests, `values-prod.yaml` for Brev with PVCs).
 
 Bash equivalent on the Brev instance (no PowerShell required):
 
