@@ -135,30 +135,6 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-            - name: viz-data
-              mountPath: /app/ml/visualization/data
-              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
-        - name: viz-data
-          projected:
-            sources:
-              - configMap:
-                  name: ml-viz-pca
-                  optional: true
-                  items:
-                    - key: pca.json
-                      path: pca.json
-              - configMap:
-                  name: ml-viz-tsne
-                  optional: true
-                  items:
-                    - key: tsne.json
-                      path: tsne.json
-              - configMap:
-                  name: ml-viz-umap
-                  optional: true
-                  items:
-                    - key: umap.json
-                      path: umap.json
