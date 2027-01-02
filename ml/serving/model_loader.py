@@ -116,6 +116,21 @@ class MLflowModelLoader:
                     f"does not match FEATURE_COLUMNS {FEATURE_COLUMNS}"
                 )
 
+        # Pin estimator/booster inference to 1 thread per worker to avoid CPU thread
+        # thrashing inside 1-vCPU serving pods under concurrent load.
+        classifier = named_steps.get("classifier")
+        if classifier is not None and hasattr(classifier, "n_jobs"):
+            try:
+                classifier.set_params(n_jobs=1)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Could not set classifier n_jobs=1: %s", exc)
+        get_booster = getattr(classifier, "get_booster", None)
+        if callable(get_booster):
+            try:
+                get_booster().set_param({"nthread": 1})
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Could not set XGBoost booster nthread=1: %s", exc)
+
         return TrainedModelPredictor(
             model=sk_model,
             uncertainty_config=uncertainty_config,

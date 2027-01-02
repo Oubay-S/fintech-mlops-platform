@@ -63,7 +63,7 @@ class ServingSettings:
 
     # Visualization static artifacts produced by Role 4 (Person 2)
     viz_data_dir: Path = ML_DIR / "visualization" / "data"
-    viz_max_points: int = 2000
+    viz_max_points: int = 5000
 
     # Optional cluster-internal authentication header (X-Internal-Api-Key)
     internal_api_key: str = ""
@@ -108,6 +108,6 @@ class ServingSettings:
             loader_max_backoff_seconds=_env_float("LOADER_MAX_BACKOFF_SECONDS", 30.0),
             loader_max_attempts=_env_int("LOADER_MAX_ATTEMPTS", 0),
             viz_data_dir=viz_dir,
-            viz_max_points=_env_int("VIZ_MAX_POINTS", 2000),
+            viz_max_points=_env_int("VIZ_MAX_POINTS", 5000),
             internal_api_key=os.environ.get("INTERNAL_API_KEY", "").strip(),
         )

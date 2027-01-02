@@ -9,10 +9,10 @@
 
 ## 1. Container Build & Run Contract
 
-> **Important:** The Docker build context **must be the repository root (`.`)** so that `ml/serving/Dockerfile` can copy `ml/common/`, `ml/pipeline/`, `ml/training/{results,package}/`, `ml/serving/`, and `docs/api/ml-predict-openapi.yaml`.
+> **Important:** The Docker build context **must be the repository root (`.`)** so that `ml/serving/Dockerfile` can copy `ml/common/`, `ml/pipeline/`, `ml/training/{results,package}/`, `ml/visualization/data/`, `ml/serving/`, and `docs/api/ml-predict-openapi.yaml`.
 
 ```bash
-# Build production image from repository root
+# Build production image from repository root (5,000-point /viz JSONs are baked in)
 docker build -f ml/serving/Dockerfile -t fintech-ml-serving:latest .
 
 # Run connected to the Docker Compose platform network (fintech_default)
@@ -21,7 +21,6 @@ docker run -d --name fintech-ml-serving \
   --network fintech_default \
   -p 8000:8000 \
   --env-file .env \
-  -v "${PWD}/ml/visualization/data:/app/ml/visualization/data:ro" \
   -e MLFLOW_TRACKING_URI=http://mlflow:5000 \
   -e MLFLOW_S3_ENDPOINT_URL=http://minio:9000 \
   -e MODEL_NAME=fraud-detector \
@@ -40,7 +39,7 @@ docker run -d --name fintech-ml-serving \
 | **Liveness Probe** | `GET /health/live` | Returns `200 OK` immediately on process start (`initialDelaySeconds: 5`, `periodSeconds: 10`) |
 | **Readiness Probe** | `GET /health/ready` | Returns `503` until MLflow model + `uncertainty_config.json` are loaded and SHA-256 verified; `200 OK` when ready (`initialDelaySeconds: 5`, `periodSeconds: 10`) |
 | **Prometheus Scrape** | `GET /metrics` (port `8000`) | Exposes 134 `ml_*` series; exempt from `X-Internal-Api-Key` |
-| **CPU Request / Limit** | `250m` / `1000m` | Single Uvicorn worker per pod; scale horizontally via HPA (`minReplicas: 2`, `maxReplicas: 6`, target CPU `70%`) |
+| **CPU Request / Limit** | `500m` / `1500m` *(or `250m` / `1000m` min)* | Single Uvicorn worker per pod with `OMP_NUM_THREADS=1` & `nthread=1` to avoid thread thrashing; scale horizontally via HPA (`minReplicas: 3`, `maxReplicas: 8`, target CPU `50%` under load) |
 | **Memory Request / Limit** | `384Mi` / `768Mi` | Typical resident memory ~190–240 MB with `scikit-learn==1.6.1` + `xgboost==2.1.4` loaded |
 | **Model Rollout Policy** | Rolling restart (`kubectl rollout restart deployment/fintech-ml-serving`) | Zero-downtime rollout; new pods load `@production` alias before passing `/health/ready` |
 
@@ -56,8 +55,8 @@ docker run -d --name fintech-ml-serving \
 | `MODEL_NAME` | ConfigMap | `fraud-detector` | Registered model name in MLflow |
 | `MODEL_ALIAS` | ConfigMap | `production` | MLflow 2.x model alias (`@production`) |
 | `MLFLOW_S3_ENDPOINT_URL` | ConfigMap | `http://minio:9000` | MinIO S3 endpoint for artifact downloads |
-| `VIZ_DATA_DIR` | ConfigMap | `/app/ml/visualization/data` | Path to precomputed PCA/t-SNE/UMAP JSON files (`pca.json`, `tsne.json`, `umap.json`) |
-| `VIZ_MAX_POINTS` | ConfigMap | `2000` | Max points returned per `/viz/{method}` call |
+| `VIZ_DATA_DIR` | ConfigMap | `/app/ml/visualization/data` | Path to precomputed PCA/t-SNE/UMAP JSON files (`pca.json`, `tsne.json`, `umap.json`, baked into the image) |
+| `VIZ_MAX_POINTS` | ConfigMap | `5000` | Max points returned per `/viz/{method}` call |
 | `AWS_ACCESS_KEY_ID` | Secret | Loaded from `.env` or K8s Secret | MinIO S3 access key |
 | `AWS_SECRET_ACCESS_KEY` | Secret | Loaded from `.env` or K8s Secret | MinIO S3 secret key |
 | `INTERNAL_API_KEY` | Secret | *(optional)* | Shared secret validated in constant time via `X-Internal-Api-Key` header |

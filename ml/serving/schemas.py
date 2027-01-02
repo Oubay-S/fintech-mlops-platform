@@ -264,6 +264,9 @@ class MetricsSummaryMetadata(BaseModel):
     mcc: float | None = Field(default=None, allow_inf_nan=False)
     brier_score: float | None = Field(default=None, allow_inf_nan=False)
     expected_review_rate: float | None = Field(default=None, allow_inf_nan=False)
+    model_uncertain_rate: float | None = Field(default=None, allow_inf_nan=False)
+    balance_ratio_high_rate: float | None = Field(default=None, allow_inf_nan=False)
+    review_balance_ratio: float | None = Field(default=None, allow_inf_nan=False)
     inference_p95_ms: float | None = Field(default=None, allow_inf_nan=False)
 
 

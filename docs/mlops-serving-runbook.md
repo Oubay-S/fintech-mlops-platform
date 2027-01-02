@@ -187,7 +187,7 @@ Run [`ml/pipeline/fetch_model.py`](ml/pipeline/fetch_model.py) from the reposito
 python -m ml.pipeline.fetch_model
 
 # (Optional) Or fetch a specific release tag explicitly:
-python -m ml.pipeline.fetch_model --tag model-v1.0.0
+python -m ml.pipeline.fetch_model --tag model-v1.1.0
 ```
 
 #### Option B (Full Retraining from Scratch): Train on the PaySim Dataset
@@ -311,7 +311,7 @@ python -m ml.pipeline.validate_gate --alias candidate
 - Fetches `fraud-detector@candidate` from MLflow (`http://localhost:5000`).
 - Verifies all mandatory thresholds defined in [`ml/pipeline/gate_thresholds.yaml`](ml/pipeline/gate_thresholds.yaml):
   - Classification & Calibration: `pr_auc >= 0.90`, `roc_auc >= 0.95`, `f1 >= 0.85`, `recall >= 0.85`, `brier_score <= 0.05`
-  - Conformal & Operational SLAs: `coverage_legit >= 0.985`, `coverage_fraud >= 0.985` ($0.99 - 0.005$ tolerance), `expected_review_rate <= 0.05`, `inference_p95_ms < 300.0`
+  - Conformal & Operational SLAs: `coverage_legit >= 0.985`, `coverage_fraud >= 0.985` ($0.99 - 0.005$ tolerance), `expected_review_rate <= 0.05` (`model-v1.1.0`: `0.043991` at V2.3 `review_balance_ratio = 0.95`), `inference_p95_ms < 300.0`
   - Statistical Validation: Omnibus Friedman $p < 0.05$ (`2.90e-12`) and pairwise Wilcoxon-Holm adjusted $p < 0.05$ (`0.00061`)
   - Artifact & Cryptographic Coupling: Verifies `model/MLmodel`, `uncertainty_config.json` (with atomic `uncertainty_config_sha256` run tag verification), and `statistical_validation.json`.
 - Outputs a structured JSON report with `"passed": true` and exits with code `0`. _(Note: `validate_gate` is a read-only verifier; it does not change the model alias itself)._
@@ -344,7 +344,7 @@ python -m ml.pipeline.promote_model --from-alias previous --to-alias production
 
 ### Phase 4 — Run the FastAPI ML Serving Container (`fintech-ml-serving`)
 
-Once `fraud-detector@production` is registered in MLflow, launch the `fintech-ml-serving` container on the `fintech_default` network so it can communicate with `mlflow:5000` and `minio:9000`, and mount the visualization data directory (`ml/visualization/data`) read-only:
+Once `fraud-detector@production` is registered in MLflow, launch the `fintech-ml-serving` container on the `fintech_default` network so it can communicate with `mlflow:5000` and `minio:9000` (the 5,000-point `/viz` artifacts are baked into the image by `ml/serving/Dockerfile`; you can optionally bind-mount `ml/visualization/data` read-only to override them locally):
 
 **Windows (PowerShell):**
 
@@ -359,7 +359,6 @@ docker run -d `
   -e MLFLOW_S3_ENDPOINT_URL=http://minio:9000 `
   -e MODEL_NAME=fraud-detector `
   -e MODEL_ALIAS=production `
-  -v "${PWD}/ml/visualization/data:/app/ml/visualization/data:ro" `
   fintech-ml-serving:latest
 ```
 
@@ -376,7 +375,6 @@ docker run -d \
   -e MLFLOW_S3_ENDPOINT_URL=http://minio:9000 \
   -e MODEL_NAME=fraud-detector \
   -e MODEL_ALIAS=production \
-  -v "$(pwd)/ml/visualization/data:/app/ml/visualization/data:ro" \
   fintech-ml-serving:latest
 ```
 
@@ -464,4 +462,5 @@ pytest ml/pipeline/tests ml/serving/tests -v
 | `NoCredentialsError: Unable to locate credentials` when running `populate_mlflow`                  | `.env` file is missing at the project root.                                                                                                      | Copy `.env.example` to `.env` (`cp .env.example .env`). `mlflow_config.py` automatically loads `.env`.                                                        |
 | `InvalidAccessKeyId` or `SignatureDoesNotMatch` from MinIO                                         | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in `.env` do not match `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`, or volumes have old credentials. | Ensure both pairs match in `.env`. If you changed credentials after first boot, run `docker compose down -v && docker compose up -d`.                         |
 | `GET /health/ready` returns `503 Service Unavailable`                                              | Either `populate_mlflow` + `promote_model` haven't been run yet, or `fintech-ml-serving` started before `@production` existed.                   | Complete Phase 3 (`populate_mlflow` → `validate_gate` → `promote_model`), then restart serving: `docker restart fintech-ml-serving`.                          |
-| `GET /viz/pca` returns `404 Not Found`                                                             | `fintech-ml-serving` was started without mounting `ml/visualization/data`.                                                                       | Re-run the `docker run` command in Phase 4 including `-v "${PWD}/ml/visualization/data:/app/ml/visualization/data:ro"`.                                       |
+| `GET /viz/pca` returns `404 Not Found`                                                             | An older image without baked `ml/visualization/data` was used, or `VIZ_DATA_DIR` points to an empty directory.                                   | Rebuild `ml/serving/Dockerfile` from repo root (which bakes the 5,000-point `/viz` files into `/app/ml/visualization/data`) or mount `ml/visualization/data` read-only. |
+| `POST /predict` or `GET /model-info` returns `401 Unauthorized`                                    | `INTERNAL_API_KEY` is set in `.env` / Compose, so protected endpoints require the `X-Internal-Api-Key` header.                                   | Pass `-H "X-Internal-Api-Key: <your-key>"` (matching `INTERNAL_API_KEY` / `ML_INTERNAL_API_KEY`), or leave `INTERNAL_API_KEY=` empty locally if testing unauthenticated. |

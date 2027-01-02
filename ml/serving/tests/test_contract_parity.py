@@ -237,6 +237,29 @@ def test_real_champion_http_golden_parity_exact_match(tmp_path: Path) -> None:
             assert (
                 round(body["uncertainty"]["score"], 6) == expected["uncertainty_score"]
             )
+            assert (
+                isinstance(body["explanations"], list)
+                and len(body["explanations"]) == 3
+            ), case["name"]
+            for exp_item in body["explanations"]:
+                assert exp_item["feature"] in config.transformed_feature_names
+                assert isinstance(exp_item["contribution"], float)
+
+        info_resp = client.get("/model-info")
+        assert info_resp.status_code == 200
+        info_summary = info_resp.json()["metrics_summary"]
+        assert info_summary["expected_review_rate"] == pytest.approx(
+            config.metrics_summary["expected_review_rate"], abs=1e-6
+        )
+        assert info_summary["model_uncertain_rate"] == pytest.approx(
+            config.metrics_summary["model_uncertain_rate"], abs=1e-6
+        )
+        assert info_summary["balance_ratio_high_rate"] == pytest.approx(
+            config.metrics_summary["balance_ratio_high_rate"], abs=1e-6
+        )
+        assert info_summary["review_balance_ratio"] == pytest.approx(
+            config.metrics_summary["review_balance_ratio"], abs=1e-6
+        )
 
 
 def test_contract_edge_cases_zero_balance_and_strict_422(

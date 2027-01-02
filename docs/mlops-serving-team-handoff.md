@@ -7,7 +7,7 @@
 - **Role 3 (DevOps & Cloud Infrastructure):** Docker Compose, CI/CD pipelines, Kubernetes manifests, K8s Seeder Job, and Prometheus/Grafana observability
 - **Role 4 (Data Scientist):** Certified 6/6 Golden Parity verification (`max |Δ| = 0.0`) and Phase 9 Locust load-testing orientation
 
-**Status:** Production-Ready · All 5 Integration Phases Verified · 80 tests collected (79 passed, 1 skipped in CI — real-artifact parity requires `python -m ml.pipeline.fetch_model`)
+**Status:** Production-Ready · All 5 Integration Phases Verified · `model-v1.1.0` Certified · 84 tests collected (`84/84` passed locally after `python -m ml.pipeline.fetch_model`; `83 passed, 1 skipped` in CI without the git-ignored joblib)
 
 ---
 
@@ -54,7 +54,7 @@ sequenceDiagram
     Client->>TxSvc: POST /api/v1/transactions
     TxSvc->>RiskSvc: Evaluate Transaction Risk (X-Correlation-Id)
     RiskSvc->>MLServing: POST /predict (JSON 6 contract features + X-Request-ID)
-    Note over MLServing: 1. Compute 4 derived features (10 cols)<br/>2. ColumnTransformer -> 14 cols<br/>3. XGBoost predict_proba -> p_fraud<br/>4. Mondrian Conformal Set -> ALLOW / BLOCK / HUMAN_REVIEW<br/>5. Leave-one-out Top-3 feature contributions
+    Note over MLServing: 1. Compute 4 derived features (10 cols)<br/>2. ColumnTransformer -> 14 cols<br/>3. XGBoost predict_proba -> p_fraud<br/>4. Mondrian Conformal Set -> ALLOW / BLOCK / HUMAN_REVIEW<br/>5. Native XGBoost TreeSHAP (pred_contribs) Top-3 attributions
     MLServing-->>RiskSvc: HTTP 200 PredictResponse (~12-17 ms)
     RiskSvc-->>TxSvc: Risk Decision (ALLOW / BLOCK / HUMAN_REVIEW)
     TxSvc-->>Client: Transaction Status & Audit Trail
@@ -139,16 +139,16 @@ Keep this table handy when testing locally or configuring inter-service communic
   },
   "explanations": [
     {
-      "feature": "balance_drain_ratio",
-      "contribution": 0.999985
-    },
-    {
-      "feature": "sender_new_balance",
-      "contribution": 0.01421
-    },
-    {
       "feature": "sender_zero_after",
-      "contribution": 0.00812
+      "contribution": 9.5244
+    },
+    {
+      "feature": "amount_equals_old_balance",
+      "contribution": 1.8529
+    },
+    {
+      "feature": "balance_drain_ratio",
+      "contribution": 1.309
     }
   ],
   "model": {
@@ -179,18 +179,18 @@ Keep this table handy when testing locally or configuring inter-service communic
 
 ### 4.1 Model Metadata Endpoint (`GET /model-info`)
 Used to populate the **"ML Model Governance & Conformal Calibration"** panel on the dashboard:
-- Returns `model` (`name`, `version`, `stage`, `alias`, `algorithm`, `run_id`, `trained_at`), `conformal_config` (`method`, `confidence_level`, `target_review_rate`, `q_hat_fraud`, `q_hat_legit`), `metrics_summary` (`roc_auc`, `pr_auc`, `f1`, `precision`, `recall`, `mcc`, `brier_score`, `expected_review_rate`, `inference_p95_ms`), `contract_features` (6), and `derived_features` (4).
+- Returns `model` (`name`, `version`, `stage`, `alias`, `algorithm`, `run_id`, `trained_at`), `conformal_config` (`method`, `confidence_level`, `target_review_rate`, `q_hat_fraud`, `q_hat_legit`), `metrics_summary` (`roc_auc`, `pr_auc`, `f1`, `precision`, `recall`, `mcc`, `brier_score`, `expected_review_rate`, `model_uncertain_rate`, `balance_ratio_high_rate`, `review_balance_ratio`, `inference_p95_ms`), `contract_features` (6), and `derived_features` (4).
 
 ### 4.2 2D Embedding Visualization Endpoint (`GET /viz/{method}`)
 - **Supported `{method}` values:** `pca`, `tsne`, `umap`
 - **Example URL:** `GET /viz/umap`
-- **Response (`HTTP 200 OK`):** Returns up to `2000` stratified PaySim points:
+- **Response (`HTTP 200 OK`):** Returns up to `5000` stratified PaySim points (baked into `ml/serving/Dockerfile`):
   ```json
   {
     "schema_version": "1.0",
     "method": "umap",
-    "n_points": 2000,
-    "generated_at": "2026-10-31T23:41:10.123456+00:00",
+    "n_points": 5000,
+    "generated_at": "2027-01-01T15:43:52.033535+00:00",
     "points": [
       {
         "x": -4.301976,
@@ -242,7 +242,7 @@ The serving container is ready for Phase 9 Locust load testing (`ml/load-tests/`
 ```mermaid
 flowchart TD
     subgraph CI ["1. GitHub Actions CI (Pull Request — Ephemeral VM)"]
-        CI1["Run ruff & pytest ml/ (80 unit/integration tests)"]
+        CI1["Run ruff & pytest ml/ (84 unit/integration tests)"]
         CI2["Optional: Start ephemeral compose stack in runner"]
         CI3["Run populate_mlflow -> validate_gate -> promote_model"]
         CI4["Destroy VM after job completes (Proves code & gate validity)"]
@@ -259,7 +259,7 @@ flowchart TD
 ```
 
 ### 6.2 GitHub Actions CI Integration Snippet
-In `.github/workflows/ci.yml`, the `ml-services` job runs `pytest ml/ -v` (which collects all 80 tests across `ml/training/tests`, `ml/pipeline/tests`, and `ml/serving/tests`). To also run an end-to-end MLOps Quality Gate check in CI:
+In `.github/workflows/ci.yml`, the `ml-services` job runs `pytest ml/ -v` (which collects all 84 tests across `ml/training/tests`, `ml/pipeline/tests`, and `ml/serving/tests`). To also run an end-to-end MLOps Quality Gate check in CI:
 
 ```yaml
       - name: Run MLOps Smoke Pipeline & Quality Gate Check
