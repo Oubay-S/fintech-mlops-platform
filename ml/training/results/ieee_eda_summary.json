@@ -1,0 +1,501 @@
+{
+  "generated_at": "2027-01-02T16:02:31.539084+00:00",
+  "dataset": "ieee-cis",
+  "source_rows": 590540,
+  "source_columns": 394,
+  "identity_rows": 144233,
+  "identity_columns": 41,
+  "rows_selected": 590540,
+  "columns_selected": 13,
+  "fraud_count": 20663,
+  "fraud_rate": 0.03499000914417313,
+  "duplicate_transaction_ids": 0,
+  "identity_coverage": {
+    "DeviceType": 0.23844278118332374,
+    "DeviceInfo": 0.20094489789006673
+  },
+  "time": {
+    "min_seconds": 86400,
+    "max_seconds": 15811131,
+    "span_days": 181.99920138888888
+  },
+  "amount": {
+    "count": 590540,
+    "mean": 135.02717637247264,
+    "std": 239.16252201373402,
+    "min": 0.251,
+    "p01": 9.244,
+    "median": 68.769,
+    "p95": 445.0,
+    "p99": 1104.0,
+    "max": 31937.391,
+    "share_le_2500": 0.9983472753750804
+  },
+  "missingness": {
+    "TransactionID": {
+      "missing_pct": 0.0,
+      "n_unique": 590540
+    },
+    "isFraud": {
+      "missing_pct": 0.0,
+      "n_unique": 2
+    },
+    "TransactionDT": {
+      "missing_pct": 0.0,
+      "n_unique": 573349
+    },
+    "TransactionAmt": {
+      "missing_pct": 0.0,
+      "n_unique": 20902
+    },
+    "ProductCD": {
+      "missing_pct": 0.0,
+      "n_unique": 5
+    },
+    "card1": {
+      "missing_pct": 0.0,
+      "n_unique": 13553
+    },
+    "card4": {
+      "missing_pct": 0.267043722694483,
+      "n_unique": 4
+    },
+    "card6": {
+      "missing_pct": 0.26602770345785215,
+      "n_unique": 4
+    },
+    "addr1": {
+      "missing_pct": 11.12642666034477,
+      "n_unique": 332
+    },
+    "addr2": {
+      "missing_pct": 11.12642666034477,
+      "n_unique": 74
+    },
+    "P_emaildomain": {
+      "missing_pct": 15.99485216920107,
+      "n_unique": 59
+    },
+    "DeviceType": {
+      "missing_pct": 76.15572188166763,
+      "n_unique": 2
+    },
+    "DeviceInfo": {
+      "missing_pct": 79.90551021099333,
+      "n_unique": 1786
+    }
+  },
+  "temporal_quintiles": [
+    {
+      "quintile": 1,
+      "rows": 118108,
+      "fraud_rate": 0.02392725302265723,
+      "min_day": 1.0,
+      "max_day": 26.737708333333334
+    },
+    {
+      "quintile": 2,
+      "rows": 118108,
+      "fraud_rate": 0.04006502523114438,
+      "min_day": 26.738020833333334,
+      "max_day": 64.72572916666667
+    },
+    {
+      "quintile": 3,
+      "rows": 118108,
+      "fraud_rate": 0.03750804348562333,
+      "min_day": 64.72574074074075,
+      "max_day": 101.22421296296297
+    },
+    {
+      "quintile": 4,
+      "rows": 118108,
+      "fraud_rate": 0.03904053916754157,
+      "min_day": 101.2245138888889,
+      "max_day": 141.12085648148147
+    },
+    {
+      "quintile": 5,
+      "rows": 118108,
+      "fraud_rate": 0.034409184813899145,
+      "min_day": 141.12152777777777,
+      "max_day": 182.99920138888888
+    }
+  ],
+  "fraud_by_ProductCD": {
+    "W": {
+      "rows": 439670,
+      "frauds": 8969,
+      "fraud_rate": 0.020399390451929858
+    },
+    "C": {
+      "rows": 68519,
+      "frauds": 8008,
+      "fraud_rate": 0.11687269224594637
+    },
+    "R": {
+      "rows": 37699,
+      "frauds": 1426,
+      "fraud_rate": 0.03782593702750736
+    },
+    "H": {
+      "rows": 33024,
+      "frauds": 1574,
+      "fraud_rate": 0.04766230620155039
+    },
+    "S": {
+      "rows": 11628,
+      "frauds": 686,
+      "fraud_rate": 0.058995528035775714
+    }
+  },
+  "fraud_by_card4": {
+    "visa": {
+      "rows": 384767,
+      "frauds": 13373,
+      "fraud_rate": 0.03475609914571676
+    },
+    "mastercard": {
+      "rows": 189217,
+      "frauds": 6496,
+      "fraud_rate": 0.03433095334985757
+    },
+    "american express": {
+      "rows": 8328,
+      "frauds": 239,
+      "fraud_rate": 0.028698366954851104
+    },
+    "discover": {
+      "rows": 6651,
+      "frauds": 514,
+      "fraud_rate": 0.0772816117877011
+    },
+    "MISSING": {
+      "rows": 1577,
+      "frauds": 41,
+      "fraud_rate": 0.02599873176918199
+    }
+  },
+  "fraud_by_card6": {
+    "debit": {
+      "rows": 439938,
+      "frauds": 10674,
+      "fraud_rate": 0.024262509717278342
+    },
+    "credit": {
+      "rows": 148986,
+      "frauds": 9950,
+      "fraud_rate": 0.06678479857167788
+    },
+    "MISSING": {
+      "rows": 1571,
+      "frauds": 39,
+      "fraud_rate": 0.024824952259707194
+    },
+    "debit or credit": {
+      "rows": 30,
+      "frauds": 0,
+      "fraud_rate": 0.0
+    },
+    "charge card": {
+      "rows": 15,
+      "frauds": 0,
+      "fraud_rate": 0.0
+    }
+  },
+  "fraud_by_DeviceType": {
+    "MISSING": {
+      "rows": 449730,
+      "frauds": 9452,
+      "fraud_rate": 0.021017054677250794
+    },
+    "desktop": {
+      "rows": 85165,
+      "frauds": 5554,
+      "fraud_rate": 0.06521458345564493
+    },
+    "mobile": {
+      "rows": 55645,
+      "frauds": 5657,
+      "fraud_rate": 0.10166232365890916
+    }
+  },
+  "country_buckets": {
+    "US": {
+      "rows": 520481,
+      "frauds": 12477,
+      "fraud_rate": 0.023972056616860173
+    },
+    "MISSING": {
+      "rows": 65706,
+      "frauds": 7741,
+      "fraud_rate": 0.11781268072930935
+    },
+    "OTHER": {
+      "rows": 4353,
+      "frauds": 445,
+      "fraud_rate": 0.10222834826556398
+    }
+  },
+  "addr2_top_codes": {
+    "87.0": {
+      "rows": 520481,
+      "frauds": 12477,
+      "fraud_rate": 0.023972056616860173
+    },
+    "-1.0": {
+      "rows": 65706,
+      "frauds": 7741,
+      "fraud_rate": 0.11781268072930935
+    },
+    "60.0": {
+      "rows": 3084,
+      "frauds": 279,
+      "fraud_rate": 0.09046692607003891
+    },
+    "96.0": {
+      "rows": 638,
+      "frauds": 89,
+      "fraud_rate": 0.13949843260188088
+    },
+    "32.0": {
+      "rows": 91,
+      "frauds": 6,
+      "fraud_rate": 0.06593406593406594
+    },
+    "65.0": {
+      "rows": 82,
+      "frauds": 44,
+      "fraud_rate": 0.5365853658536586
+    },
+    "16.0": {
+      "rows": 55,
+      "frauds": 0,
+      "fraud_rate": 0.0
+    },
+    "31.0": {
+      "rows": 47,
+      "frauds": 0,
+      "fraud_rate": 0.0
+    },
+    "19.0": {
+      "rows": 33,
+      "frauds": 0,
+      "fraud_rate": 0.0
+    },
+    "26.0": {
+      "rows": 25,
+      "frauds": 0,
+      "fraud_rate": 0.0
+    }
+  },
+  "email_domains_top": {
+    "gmail.com": {
+      "rows": 228355,
+      "frauds": 9943,
+      "fraud_rate": 0.043541853692715286
+    },
+    "yahoo.com": {
+      "rows": 100934,
+      "frauds": 2297,
+      "fraud_rate": 0.02275744545940912
+    },
+    "MISSING": {
+      "rows": 94456,
+      "frauds": 2790,
+      "fraud_rate": 0.02953756246294571
+    },
+    "hotmail.com": {
+      "rows": 45250,
+      "frauds": 2396,
+      "fraud_rate": 0.052950276243093924
+    },
+    "anonymous.com": {
+      "rows": 36998,
+      "frauds": 859,
+      "fraud_rate": 0.02321747121466025
+    },
+    "aol.com": {
+      "rows": 28289,
+      "frauds": 617,
+      "fraud_rate": 0.021810597758846195
+    },
+    "comcast.net": {
+      "rows": 7888,
+      "frauds": 246,
+      "fraud_rate": 0.03118661257606491
+    },
+    "icloud.com": {
+      "rows": 6267,
+      "frauds": 197,
+      "fraud_rate": 0.03143449816499123
+    },
+    "outlook.com": {
+      "rows": 5096,
+      "frauds": 482,
+      "fraud_rate": 0.0945839874411303
+    },
+    "msn.com": {
+      "rows": 4092,
+      "frauds": 90,
+      "fraud_rate": 0.021994134897360705
+    },
+    "att.net": {
+      "rows": 4033,
+      "frauds": 30,
+      "fraud_rate": 0.007438631291842301
+    },
+    "live.com": {
+      "rows": 3041,
+      "frauds": 84,
+      "fraud_rate": 0.027622492601118053
+    },
+    "sbcglobal.net": {
+      "rows": 2970,
+      "frauds": 12,
+      "fraud_rate": 0.00404040404040404
+    },
+    "verizon.net": {
+      "rows": 2705,
+      "frauds": 22,
+      "fraud_rate": 0.008133086876155268
+    },
+    "ymail.com": {
+      "rows": 2396,
+      "frauds": 50,
+      "fraud_rate": 0.020868113522537562
+    }
+  },
+  "device_info_os_families": {
+    "MISSING": {
+      "rows": 471874,
+      "frauds": 12056,
+      "fraud_rate": 0.025549193216833306
+    },
+    "windows": {
+      "rows": 47775,
+      "frauds": 3131,
+      "fraud_rate": 0.06553636839351125
+    },
+    "android": {
+      "rows": 24586,
+      "frauds": 3411,
+      "fraud_rate": 0.13873749288212803
+    },
+    "ios": {
+      "rows": 19783,
+      "frauds": 1241,
+      "fraud_rate": 0.06273062730627306
+    },
+    "other": {
+      "rows": 13949,
+      "frauds": 546,
+      "fraud_rate": 0.0391425908667288
+    },
+    "macos": {
+      "rows": 12573,
+      "frauds": 278,
+      "fraud_rate": 0.022110872504573293
+    }
+  },
+  "device_info_raw_top": {
+    "MISSING": 471874,
+    "Windows": 47722,
+    "iOS Device": 19782,
+    "MacOS": 12573,
+    "Trident/7.0": 7440,
+    "rv:11.0": 1901,
+    "rv:57.0": 962,
+    "SM-J700M Build/MMB29K": 549,
+    "SM-G610M Build/MMB29K": 461,
+    "SM-G531H Build/LMY48B": 410,
+    "rv:59.0": 362,
+    "SM-G935F Build/NRD90M": 334,
+    "SM-G955U Build/NRD90M": 328,
+    "SM-G532M Build/MMB29T": 316,
+    "ALE-L23 Build/HuaweiALE-L23": 312
+  },
+  "card1": {
+    "n_unique": 13553,
+    "max_rows_per_card": 14932,
+    "share_cards_appearing_once": 0.2541134804102413
+  },
+  "card1_total_count_buckets": {
+    "100_plus": {
+      "rows": 459983,
+      "frauds": 17104,
+      "fraud_rate": 0.03718398288632406
+    },
+    "21_100": {
+      "rows": 77812,
+      "frauds": 2106,
+      "fraud_rate": 0.027065234154115048
+    },
+    "6_20": {
+      "rows": 36287,
+      "frauds": 926,
+      "fraud_rate": 0.02551878083060049
+    },
+    "3_5": {
+      "rows": 9634,
+      "frauds": 276,
+      "fraud_rate": 0.02864853643346481
+    },
+    "1_prior": {
+      "rows": 3444,
+      "frauds": 146,
+      "fraud_rate": 0.042392566782810684
+    },
+    "2_prior": {
+      "rows": 3380,
+      "frauds": 105,
+      "fraud_rate": 0.03106508875739645
+    }
+  },
+  "pit_history_buckets": {
+    "21_plus": {
+      "rows": 484560,
+      "frauds": 17912,
+      "fraud_rate": 0.03696549446920918
+    },
+    "6_20": {
+      "rows": 54175,
+      "frauds": 1446,
+      "fraud_rate": 0.026691278264882327
+    },
+    "2_5": {
+      "rows": 28143,
+      "frauds": 706,
+      "fraud_rate": 0.025086167075294034
+    },
+    "cold_start": {
+      "rows": 13553,
+      "frauds": 348,
+      "fraud_rate": 0.025676971888142847
+    },
+    "1_prior": {
+      "rows": 10109,
+      "frauds": 251,
+      "fraud_rate": 0.02482935997625878
+    }
+  },
+  "pit_history_stats": {
+    "cold_start_share": 0.0229501811900972,
+    "mean_buyer_tx_count": 1263.907381379754,
+    "p95_buyer_tx_count": 6110.0,
+    "missing_days_since_prev_pct": 2.2950181190097196
+  },
+  "device_info_families_supported": [
+    "windows",
+    "macos",
+    "ios",
+    "android",
+    "other"
+  ],
+  "figures": [
+    "ieee_fraud_by_product.png",
+    "ieee_fraud_by_device_type.png",
+    "ieee_temporal_fraud.png",
+    "ieee_amount_distribution.png"
+  ]
+}
