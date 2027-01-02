@@ -46,9 +46,22 @@ docker run --rm -v "${PWD}:/workspace" -w /workspace \
 
 ## Quality gate
 
-The SonarCloud quality gate is evaluated by `SonarSource/sonarqube-quality-gate-action`; a failed gate fails the `sonarcloud` job and therefore `CI Quality Gate Status` (required check on `main`). The project uses the SonarCloud "Sonar way" quality gate, which must at minimum enforce:
+The SonarCloud quality gate is evaluated by `SonarSource/sonarqube-quality-gate-action`; a failed gate fails the `sonarcloud` job and therefore `CI Quality Gate Status` (required check on `main`). The project uses the SonarCloud "Sonar way" gate (reliability/security/maintainability ratings A, 100 % security hotspots reviewed, 0 new bugs/vulnerabilities).
 
-- Coverage on New Code ≥ 70 % (Sonar way default is stricter: ≥ 80 %);
-- 0 new Blocker / Critical issues.
+Because "Sonar way" does not include a coverage condition by default, the CI job adds a second blocking step, `scripts/ci/check-sonar-quality-gate.sh`, which queries the public SonarCloud measures API for the analyzed PR/branch and fails if:
+
+- **Coverage on New Code < 70 %** (while `new_lines_to_cover > 0`; missing coverage data also fails);
+- **new Blocker or Critical violations > 0**.
+
+Together with the JaCoCo `check` rule (≥ 70 % line coverage on `service`/`domain` packages at every `mvn verify`), this enforces the issue #59 threshold without needing a custom SonarCloud quality-gate configuration.
+
+Local check of the script against fixtures (pass / low coverage / blocker):
+
+```bash
+# pass: 85% new coverage, no blockers
+SONAR_MEASURES_FILE=/tmp/measures-pass.json bash scripts/ci/check-sonar-quality-gate.sh
+# fail: 40% new coverage
+SONAR_MEASURES_FILE=/tmp/measures-low-coverage.json bash scripts/ci/check-sonar-quality-gate.sh
+```
 
 To inspect a run: GitHub Actions → `CI Quality Gate` → `SonarCloud Analysis & Quality Gate`, or the SonarCloud PR overview.

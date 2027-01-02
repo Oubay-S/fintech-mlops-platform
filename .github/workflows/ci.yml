@@ -722,6 +722,15 @@ jobs:
         env:
           SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token || secrets.SONAR_TOKEN }}
 
+      - name: Enforce new-code coverage >= 70% and zero new Blocker/Critical (#59)
+        env:
+          SONAR_HOST_URL: https://sonarcloud.io
+          SONAR_PROJECT_KEY: Oubay-S_fintech-mlops-platform
+          SONAR_PULL_REQUEST: ${{ github.event.pull_request.number }}
+          SONAR_BRANCH: ${{ github.ref_name }}
+          SONAR_MIN_NEW_COVERAGE: "70"
+        run: bash scripts/ci/check-sonar-quality-gate.sh
+
   # ==========================================
   # 9. Unified Status Gate (Required Check)
   # ==========================================
