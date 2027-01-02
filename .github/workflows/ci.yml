@@ -723,6 +723,9 @@ jobs:
           SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token || secrets.SONAR_TOKEN }}
 
       - name: Enforce new-code coverage >= 70% and zero new Blocker/Critical (#59)
+        # PR gate: on main pushes SonarCloud's "new code" baseline is the
+        # previous main analysis, which may span older commits without coverage.
+        if: github.event_name == 'pull_request'
         env:
           SONAR_HOST_URL: https://sonarcloud.io
           SONAR_PROJECT_KEY: Oubay-S_fintech-mlops-platform
