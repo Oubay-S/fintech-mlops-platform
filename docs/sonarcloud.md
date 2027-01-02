@@ -46,14 +46,19 @@ docker run --rm -v "${PWD}:/workspace" -w /workspace \
 
 ## Quality gate
 
-The SonarCloud quality gate is evaluated by `SonarSource/sonarqube-quality-gate-action`; a failed gate fails the `sonarcloud` job and therefore `CI Quality Gate Status` (required check on `main`). The project uses the SonarCloud "Sonar way" gate (reliability/security/maintainability ratings A, 100 % security hotspots reviewed, 0 new bugs/vulnerabilities).
+The SonarCloud quality gate is evaluated by `SonarSource/sonarqube-quality-gate-action`; a failed gate fails the `sonarcloud` job and therefore `CI Quality Gate Status` (required check on `main`). The project uses the SonarCloud **Sonar way** gate. On the first `main` analysis with coverage it enforced:
 
-Because "Sonar way" does not include a coverage condition by default, the CI job adds a second blocking step, `scripts/ci/check-sonar-quality-gate.sh`, which queries the public SonarCloud measures API for the analyzed PR/branch and fails if:
+- reliability / security / maintainability ratings A on new code (0 new bug/vulnerability);
+- **Coverage on New Code ≥ 80 %** (stricter than the issue's ≥ 70 % floor);
+- new duplicated lines density ≤ 3 %;
+- 100 % of new security hotspots reviewed.
 
-- **Coverage on New Code < 70 %** (while `new_lines_to_cover > 0`; missing coverage data also fails);
+On top of that, the CI job runs `scripts/ci/check-sonar-quality-gate.sh` on pull requests. It queries the public SonarCloud measures API for the analyzed PR and fails explicitly if:
+
+- **Coverage on New Code < 70 %** while `new_lines_to_cover > 0` (missing coverage data also fails);
 - **new Blocker or Critical violations > 0**.
 
-Together with the JaCoCo `check` rule (≥ 70 % line coverage on `service`/`domain` packages at every `mvn verify`), this enforces the issue #59 threshold without needing a custom SonarCloud quality-gate configuration.
+Together with the JaCoCo `check` rule (≥ 70 % line coverage on `service`/`domain` packages at every `mvn verify`), this enforces issue #59's thresholds without needing a custom SonarCloud quality-gate configuration.
 
 Local check of the script against fixtures (pass / low coverage / blocker):
 
@@ -65,3 +70,16 @@ SONAR_MEASURES_FILE=/tmp/measures-low-coverage.json bash scripts/ci/check-sonar-
 ```
 
 To inspect a run: GitHub Actions → `CI Quality Gate` → `SonarCloud Analysis & Quality Gate`, or the SonarCloud PR overview.
+
+## Proof (2027-01-02)
+
+| Evidence | Result |
+|---|---|
+| PR #106 — `SonarCloud Analysis & Quality Gate` | **pass** (1m01s): secretless OIDC auth, scan, Sonar way gate, new-code script step PASS; `SonarCloud Code Analysis` pass; `CI Quality Gate Status` pass |
+| PR #106 — SonarCloud measures | project coverage imported from JaCoCo: **48.3 %** (8 739 lines, 4 595 uncovered); 0 bugs / 0 vulnerabilities / 0 code smells; `new_blocker_violations=0`, `new_critical_violations=0` |
+| PR #107 (cross-team `services/pom.xml`) — `Backend Microservices (Java 21)` | **pass** (4m05s): JaCoCo 0.8.16 report + ≥ 70 % LINE check on `com/fintech/*/service/**` and `com/fintech/*/domain/**` green on all 9 modules; XML artifact uploaded |
+| PR #109 (throwaway, closed) — uncovered Python module | `ML & MLOps Pipeline` pass, `SonarCloud Code Analysis` pass, but **`SonarCloud Analysis & Quality Gate` fail**: `new_lines_to_cover=8`, `new_coverage=0.0 % < 70 %` (script step exit 1) |
+| First `main` CI after #106 (`23c1093`) | **Sonar way gate FAILED**: `new_coverage=63.7 % < 80 %` (1 795 new lines to cover / 579 uncovered vs the previous main analysis from 2026-12-20); this demonstrates the quality gate is blocking. Subsequent `main` analyses use this run as baseline |
+| Local script fixtures | 85 % → PASS; 40 % → FAIL; 1 new Blocker → FAIL |
+
+Raw evidence (SonarCloud API JSON, job logs, PR checks, fixture outputs) is archived under `.ai/evidence/sonar-20270102/`.

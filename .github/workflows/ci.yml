@@ -95,7 +95,9 @@ jobs:
   backend-services:
     name: Backend Microservices (Java 21)
     needs: filter
-    if: needs.filter.outputs.services == 'true' || needs.filter.outputs.workflow == 'true'
+    # Always run: the SonarCloud job needs compiled Java binaries + JaCoCo XML
+    # coverage on every analysis. Skipping it on k8s/ml/docs-only pushes made
+    # SonarCloud overwrite the main branch coverage with 0 % (gate failure).
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -714,6 +716,7 @@ jobs:
           args: >-
             -Dsonar.organization=${{ steps.sonar-auth.outputs.organization || 'oubay-s' }}
             -Dsonar.projectKey=${{ steps.sonar-auth.outputs.project-key || 'Oubay-S_fintech-mlops-platform' }}
+            -Dsonar.projectVersion=${{ github.sha }}
 
       - name: SonarCloud Quality Gate
         uses: SonarSource/sonarqube-quality-gate-action@7a5fffe8e523c40e0c740b6bc2712ab503e52efa # v1.2.1
