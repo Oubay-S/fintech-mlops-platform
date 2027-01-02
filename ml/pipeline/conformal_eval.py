@@ -49,8 +49,8 @@ class ConformalEvalResult:
     passed: bool
     run_id: str
     method: str
-    confidence_level: float
-    min_required_coverage: float
+    confidence_level: float | None
+    min_required_coverage: float | None
     q_hat_fraud: float
     q_hat_legit: float
     coverage_legit: float | None
@@ -179,30 +179,35 @@ def verify_conformal_artifact_and_coverage(
         cov_fraud = _finite_metric(run_metrics.get("coverage_fraud"))
         review_rate = _finite_metric(run_metrics.get("expected_review_rate"))
 
-    min_required_cov = float(
-        config.confidence_level - thresholds.finite_sample_tolerance
-    )
-
+    min_required_cov: float | None = None
     if thresholds.require_empirical_coverage:
-        if cov_legit is None:
+        if config.confidence_level is None:
             failures.append(
-                f"Missing empirical finite 'coverage_legit' for run '{run_id}'."
+                f"Missing 'confidence_level' for run '{run_id}' while require_empirical_coverage is true."
             )
-        elif cov_legit < min_required_cov:
-            failures.append(
-                f"Empirical coverage_legit ({cov_legit:.4f}) is below required target "
-                f"({min_required_cov:.4f} for confidence_level={config.confidence_level})."
+        else:
+            min_required_cov = float(
+                config.confidence_level - thresholds.finite_sample_tolerance
             )
+            if cov_legit is None:
+                failures.append(
+                    f"Missing empirical finite 'coverage_legit' for run '{run_id}'."
+                )
+            elif cov_legit < min_required_cov:
+                failures.append(
+                    f"Empirical coverage_legit ({cov_legit:.4f}) is below required target "
+                    f"({min_required_cov:.4f} for confidence_level={config.confidence_level})."
+                )
 
-        if cov_fraud is None:
-            failures.append(
-                f"Missing empirical finite 'coverage_fraud' for run '{run_id}'."
-            )
-        elif cov_fraud < min_required_cov:
-            failures.append(
-                f"Empirical coverage_fraud ({cov_fraud:.4f}) is below required target "
-                f"({min_required_cov:.4f} for confidence_level={config.confidence_level})."
-            )
+            if cov_fraud is None:
+                failures.append(
+                    f"Missing empirical finite 'coverage_fraud' for run '{run_id}'."
+                )
+            elif cov_fraud < min_required_cov:
+                failures.append(
+                    f"Empirical coverage_fraud ({cov_fraud:.4f}) is below required target "
+                    f"({min_required_cov:.4f} for confidence_level={config.confidence_level})."
+                )
 
     if review_rate is None:
         failures.append(f"Missing finite 'expected_review_rate' for run '{run_id}'.")

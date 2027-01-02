@@ -44,6 +44,9 @@ class ModelFamilySpec:
     allow_legacy_review_metric_alias: bool
     allow_uncertainty_metrics_fallback: bool
     champion_run_name: str
+    benchmark_protocol: str = "contract"
+    artifact_model_key: str = "pipeline"
+    model_family_tag_value: str | None = None
 
     def compiled_tag_pattern(self) -> re.Pattern[str]:
         return re.compile(self.release_tag_pattern)
@@ -102,21 +105,37 @@ MODEL_FAMILIES: dict[str, ModelFamilySpec] = {
         release_tag_prefix="model-ieee-",
         release_tag_pattern=r"^model-ieee-v\d+\.\d+\.\d+$",
         archive_prefix="ieee-cis-fraud-detector-",
-        # Unfrozen until Role 4 delivers the IEEE release archive layout and package_ieee/.
-        # Leaving these as None prevents guessing filenames and fails fast (exit 2).
-        model_zip_suffix=None,
+        model_zip_suffix="model/final_ieee_contract_model.joblib",
         package_dir=REPO_ROOT / "ml" / "training" / "package_ieee",
         uncertainty_json_path=(
             REPO_ROOT / "ml" / "training" / "package_ieee" / "uncertainty_config.json"
         ),
-        local_model_path=None,
-        benchmark_csv_path=None,
-        statistics_json_path=None,
+        local_model_path=(
+            REPO_ROOT
+            / "ml"
+            / "data"
+            / "processed"
+            / "ieee"
+            / "final_ieee_contract_model.joblib"
+        ),
+        benchmark_csv_path=(
+            REPO_ROOT / "ml" / "training" / "results" / "ieee_benchmark_runs.csv"
+        ),
+        statistics_json_path=(
+            REPO_ROOT
+            / "ml"
+            / "training"
+            / "results"
+            / "ieee_statistical_validation.json"
+        ),
         thresholds_path=PIPELINE_DIR / "gate_thresholds_ieee.yaml",
         contract_module="ml.ieee.artifact_contract",
         allow_legacy_review_metric_alias=False,
         allow_uncertainty_metrics_fallback=False,
         champion_run_name="champion-ieee-candidate",
+        benchmark_protocol="v3_optional",
+        artifact_model_key="model",
+        model_family_tag_value="IEEE_CIS",
     ),
 }
 
@@ -160,21 +179,52 @@ def load_family_contract(
             f"for model family '{spec.name}': {exc}"
         ) from exc
 
-    required_attrs = (
-        "MODEL_ARTIFACT_PATH",
-        "UNCERTAINTY_CONFIG_ARTIFACT",
-        "UNCERTAINTY_SHA256_TAG",
-        "STATISTICAL_VALIDATION_ARTIFACT",
-        "compute_uncertainty_sha256",
-        "verify_uncertainty_sha256",
-    )
-    missing = [attr for attr in required_attrs if not hasattr(mod, attr)]
+    def _first_attr(names: tuple[str, ...]) -> Any:
+        for attr in names:
+            if hasattr(mod, attr):
+                return getattr(mod, attr)
+        return None
 
-    config_cls = getattr(mod, "UncertaintyConfigContract", None) or getattr(
-        mod, "UncertaintyConfig", None
+    missing: list[str] = []
+    model_artifact_path = _first_attr(
+        ("MODEL_ARTIFACT_PATH", "IEEE_MODEL_ARTIFACT_PATH")
+    )
+    if not model_artifact_path:
+        missing.append("MODEL_ARTIFACT_PATH | IEEE_MODEL_ARTIFACT_PATH")
+
+    uncertainty_config_artifact = _first_attr(
+        ("UNCERTAINTY_CONFIG_ARTIFACT", "IEEE_UNCERTAINTY_CONFIG_FILENAME")
+    )
+    if not uncertainty_config_artifact:
+        missing.append("UNCERTAINTY_CONFIG_ARTIFACT | IEEE_UNCERTAINTY_CONFIG_FILENAME")
+
+    uncertainty_sha256_tag = (
+        _first_attr(("UNCERTAINTY_SHA256_TAG", "IEEE_UNCERTAINTY_SHA256_TAG"))
+        or "uncertainty_config_sha256"
+    )
+
+    statistical_validation_artifact = _first_attr(
+        (
+            "STATISTICAL_VALIDATION_ARTIFACT",
+            "IEEE_STATISTICAL_VALIDATION_FILENAME",
+        )
+    )
+    if not statistical_validation_artifact:
+        missing.append(
+            "STATISTICAL_VALIDATION_ARTIFACT | IEEE_STATISTICAL_VALIDATION_FILENAME"
+        )
+
+    for fn_name in ("compute_uncertainty_sha256", "verify_uncertainty_sha256"):
+        if not callable(getattr(mod, fn_name, None)):
+            missing.append(fn_name)
+
+    config_cls = (
+        getattr(mod, "UncertaintyConfigContract", None)
+        or getattr(mod, "UncertaintyConfig", None)
+        or getattr(mod, "IeeeUncertaintyConfig", None)
     )
     if config_cls is None or not callable(getattr(config_cls, "from_dict", None)):
-        missing.append("UncertaintyConfig.from_dict")
+        missing.append("UncertaintyConfig.from_dict | IeeeUncertaintyConfig.from_dict")
 
     if missing:
         raise PipelineInfraError(
@@ -197,10 +247,10 @@ def load_family_contract(
 
     return FamilyContractAdapter(
         family=spec,
-        model_artifact_path=str(mod.MODEL_ARTIFACT_PATH),
-        uncertainty_config_artifact=str(mod.UNCERTAINTY_CONFIG_ARTIFACT),
-        uncertainty_sha256_tag=str(mod.UNCERTAINTY_SHA256_TAG),
-        statistical_validation_artifact=str(mod.STATISTICAL_VALIDATION_ARTIFACT),
+        model_artifact_path=str(model_artifact_path),
+        uncertainty_config_artifact=str(uncertainty_config_artifact),
+        uncertainty_sha256_tag=str(uncertainty_sha256_tag),
+        statistical_validation_artifact=str(statistical_validation_artifact),
         parse_uncertainty_config=config_cls.from_dict,
         compute_uncertainty_sha256=mod.compute_uncertainty_sha256,
         verify_uncertainty_sha256=mod.verify_uncertainty_sha256,

@@ -99,15 +99,13 @@ def load_champion_pipeline(
     expected_config_path: Path | None = None,
     *,
     family: str | ModelFamilySpec = DEFAULT_MODEL_FAMILY,
-) -> Pipeline:
-    """Strictly load and validate the real trained Champion Pipeline for `family`.
+) -> Any:
+    """Strictly load and validate the real trained Champion model artifact for `family`.
 
-    Raises `PipelineInfraError` if the family contract module is unavailable, the
-    `.joblib` file does not exist, is not a dict containing both a fitted
-    scikit-learn `Pipeline` and an embedded `config` dict, does not match the
-    family's feature contract, or has an embedded uncertainty config whose
-    canonical SHA-256 disagrees with `expected_config_path`. Never builds a
-    surrogate model and never falls back to another model family's contract.
+    For PaySim (`artifact_model_key='pipeline'`), returns the fitted sklearn `Pipeline`.
+    For IEEE (`artifact_model_key='model'`), returns the Platt-calibrated model wrapper
+    (`IeeeCalibratedModel`) and NEVER returns the raw uncalibrated `Pipeline`.
+    Raises `PipelineInfraError` on any missing/mismatched artifact, config, or signature.
     """
     spec = get_model_family(family)
     contract = load_family_contract(spec)
@@ -189,6 +187,25 @@ def load_champion_pipeline(
             "Refusing to register a decoupled model whose conformal parameters do not match model weights."
         )
 
+    # Select calibrated wrapper ('model') for IEEE or raw contract Pipeline ('pipeline') for PaySim.
+    if spec.artifact_model_key == "pipeline":
+        served_model: Any = pipeline
+    else:
+        served_model = loaded.get(spec.artifact_model_key)
+        if served_model is None or not callable(
+            getattr(served_model, "predict_proba", None)
+        ):
+            raise PipelineInfraError(
+                f"Model artifact at '{resolved_model_path}' is missing required calibrated "
+                f"'{spec.artifact_model_key}' object with predict_proba() for family '{spec.name}'. "
+                "Refusing to register the uncalibrated base pipeline."
+            )
+        if not isinstance(getattr(served_model, "named_steps", None), dict):
+            raise PipelineInfraError(
+                f"Calibrated '{spec.artifact_model_key}' object in '{resolved_model_path}' "
+                "must expose named_steps mapping for preprocessor/classifier validation."
+            )
+
     if contract.validate_pipeline is not None:
         try:
             contract.validate_pipeline(
@@ -200,7 +217,7 @@ def load_champion_pipeline(
             raise PipelineInfraError(
                 f"Pipeline validation failed under '{spec.contract_module}' for '{resolved_model_path}': {exc}"
             ) from exc
-        return pipeline
+        return served_model
 
     if (
         "preprocessor" not in pipeline.named_steps
@@ -230,19 +247,24 @@ def load_champion_pipeline(
             f"Pipeline in '{resolved_model_path}' is not fitted or failed validation: {exc}"
         ) from exc
 
-    if contract.expected_transformed_features is None:
+    expected_transformed = (
+        list(contract.expected_transformed_features)
+        if contract.expected_transformed_features is not None
+        else list(expected_dict.get("transformed_feature_names") or [])
+    )
+    if not expected_transformed:
         raise PipelineInfraError(
-            f"Contract module '{spec.contract_module}' for family '{spec.name}' must define "
-            "either 'validate_pipeline' or 'EXPECTED_TRANSFORMED_FEATURES'."
+            f"No expected transformed feature signature available for family '{spec.name}' "
+            f"in '{spec.contract_module}' or '{resolved_config_path}'."
         )
 
-    if transformed_names != list(contract.expected_transformed_features):
+    if transformed_names != expected_transformed:
         raise PipelineInfraError(
             f"Pipeline preprocessor feature signature mismatch in '{resolved_model_path}': "
-            f"expected {list(contract.expected_transformed_features)}, got {transformed_names}."
+            f"expected {expected_transformed}, got {transformed_names}."
         )
 
-    return pipeline
+    return served_model
 
 
 def _extract_benchmark_metrics(
@@ -250,10 +272,11 @@ def _extract_benchmark_metrics(
     model_code: str,
     *,
     source_path: Path = BENCHMARK_CSV_PATH,
+    protocol: str = "contract",
 ) -> dict[str, float]:
-    """Compute genuine mean cross-validation metrics for `model_code` under contract protocol.
+    """Compute genuine mean cross-validation metrics for `model_code` under `protocol`.
 
-    Strictly reads columns from `benchmark_runs.csv` without fabricating any
+    Strictly reads columns from `source_path` without fabricating any
     missing metrics. Raises `PipelineInfraError` if `model_code` has no rows.
     """
     if "protocol" not in df.columns or "model" not in df.columns:
@@ -261,11 +284,11 @@ def _extract_benchmark_metrics(
             f"'{source_path}' is missing required 'protocol' or 'model' columns."
         )
 
-    contract_df = df[df["protocol"] == "contract"]
-    m_df = contract_df[contract_df["model"] == model_code]
+    protocol_df = df[df["protocol"] == protocol]
+    m_df = protocol_df[protocol_df["model"] == model_code]
     if m_df.empty:
         raise PipelineInfraError(
-            f"No benchmark rows found for model='{model_code}' with protocol='contract' "
+            f"No benchmark rows found for model='{model_code}' with protocol='{protocol}' "
             f"in '{source_path}'."
         )
 
@@ -280,7 +303,9 @@ def _extract_benchmark_metrics(
         "mcc": "mcc",
         "brier": "brier_score",
         "brier_score": "brier_score",
+        "ece": "ece",
         "fit_sec": "fit_sec",
+        "train_seconds": "train_seconds",
         "predict_ms_per_row": "predict_ms_per_row",
     }
     for src_col, dst_metric in metric_map.items():
@@ -398,11 +423,19 @@ def populate(
 
     benchmark_runs_metrics = {
         model_name: _extract_benchmark_metrics(
-            df, model_name, source_path=benchmark_csv_path
+            df,
+            model_name,
+            source_path=benchmark_csv_path,
+            protocol=spec.benchmark_protocol,
         )
         for model_name in ("lr", "rf", "svm", "mlp")
     }
-    _extract_benchmark_metrics(df, "xgb", source_path=benchmark_csv_path)
+    _extract_benchmark_metrics(
+        df,
+        "xgb",
+        source_path=benchmark_csv_path,
+        protocol=spec.benchmark_protocol,
+    )
 
     try:
         cfg_dict = json.loads(uncertainty_json_path.read_text(encoding="utf-8"))
@@ -461,13 +494,13 @@ def populate(
                         except Exception:  # noqa: BLE001, S110
                             pass
 
-        # 1. Log benchmark runs from benchmark_runs.csv
+        # 1. Log benchmark runs from benchmark CSV
         for model_name, mean_metrics in benchmark_runs_metrics.items():
             with mlflow.start_run(
                 experiment_id=exp_id, run_name=f"benchmark-{model_name}"
             ):
                 mlflow.log_param("algorithm", model_name)
-                mlflow.log_param("protocol", "contract")
+                mlflow.log_param("protocol", spec.benchmark_protocol)
                 mlflow.log_param("model_family", "benchmark_evaluation")
                 for k, v in mean_metrics.items():
                     mlflow.log_metric(k, float(v))
@@ -489,8 +522,14 @@ def populate(
             "git_sha": get_git_sha(),
             "seed": str(model_seed),
             "conformal_method": str(uncertainty_config.method),
-            "confidence_level": str(uncertainty_config.confidence_level),
+            "confidence_level": (
+                "null"
+                if uncertainty_config.confidence_level is None
+                else str(uncertainty_config.confidence_level)
+            ),
         }
+        if spec.model_family_tag_value:
+            champion_tags["model_family"] = spec.model_family_tag_value
 
         with mlflow.start_run(
             experiment_id=exp_id, run_name=spec.champion_run_name
@@ -502,7 +541,15 @@ def populate(
                 mlflow.log_metric(k, float(v))
 
             mlflow.log_artifact(str(uncertainty_json_path), artifact_path="")
-            mlflow.log_artifact(str(statistics_json_path), artifact_path="")
+            if statistics_json_path.name == contract.statistical_validation_artifact:
+                mlflow.log_artifact(str(statistics_json_path), artifact_path="")
+            else:
+                with tempfile.TemporaryDirectory(prefix="mlflow_stat_") as stat_dir:
+                    canonical_stat_path = (
+                        Path(stat_dir) / contract.statistical_validation_artifact
+                    )
+                    canonical_stat_path.write_bytes(statistics_json_path.read_bytes())
+                    mlflow.log_artifact(str(canonical_stat_path), artifact_path="")
 
             # Save and upload model directory compatible with MLflow 3.19.0 server
             with tempfile.TemporaryDirectory(prefix="mlflow_model_") as tmp_dir:

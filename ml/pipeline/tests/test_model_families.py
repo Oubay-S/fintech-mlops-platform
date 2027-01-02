@@ -1,47 +1,45 @@
-"""Unit tests for multi-family MLOps pipeline isolation (PaySim vs IEEE-CIS)."""
+"""Unit tests for multi-family MLOps pipeline isolation (PaySim vs real IEEE-CIS contract)."""
 
 from __future__ import annotations
 
 import hashlib
 import io
 import json
-import sys
-import types
 import zipfile
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import joblib
+import numpy as np
+import pandas as pd
 import pytest
+from sklearn.pipeline import Pipeline
+from xgboost import XGBClassifier
 
+from ml.ieee.artifact_contract import compute_uncertainty_sha256 as ieee_sha256
+from ml.ieee.calibration import IeeeCalibratedModel, IeeeProbabilityCalibrator
 from ml.pipeline import fetch_model
-from ml.pipeline.conformal_eval import (
-    main as conformal_main,
-)
-from ml.pipeline.conformal_eval import (
-    verify_conformal_artifact_and_coverage,
-)
+from ml.pipeline.conformal_eval import verify_conformal_artifact_and_coverage
 from ml.pipeline.fetch_model import (
     extract_and_verify_archive,
     resolve_release_assets,
 )
-from ml.pipeline.fetch_model import (
-    main as fetch_main,
-)
 from ml.pipeline.mlflow_config import (
     DEFAULT_MODEL_FAMILY,
     EXIT_GATE_FAILURE,
-    EXIT_INFRA_ERROR,
-    GateThresholds,
     PipelineInfraError,
     get_model_family,
     load_gate_thresholds,
     validate_no_cross_family_override,
 )
 from ml.pipeline.model_families import MODEL_FAMILIES, load_family_contract
-from ml.pipeline.populate_mlflow import main as populate_main
+from ml.pipeline.populate_mlflow import (
+    _extract_benchmark_metrics,
+    load_champion_pipeline,
+)
 from ml.pipeline.promote_model import main as promote_main
 from ml.pipeline.validate_gate import main as gate_main
+from ml.pipeline.validate_gate import validate_statistical_artifact
 
 from .conftest import create_isolated_mlflow_uri, log_test_candidate_run
 
@@ -191,23 +189,43 @@ def test_fetch_model_rejects_ambiguous_inner_entries(tmp_path: Path) -> None:
         )
 
 
-def test_ieee_family_fails_fast_without_contract_or_thresholds_exit_2() -> None:
+def test_ieee_registry_contract_and_thresholds_match_role4_package() -> None:
     assert DEFAULT_MODEL_FAMILY == "paysim"
     assert set(MODEL_FAMILIES) == {"paysim", "ieee"}
 
     with pytest.raises(PipelineInfraError, match="Unknown model family"):
         get_model_family("unknown")
 
-    # Missing ml.ieee.artifact_contract must fail fast (zero fallback to PaySim)
-    with pytest.raises(PipelineInfraError, match="Refusing to fall back"):
-        load_family_contract("ieee")
+    ieee = get_model_family("ieee")
+    contract = load_family_contract(ieee)
+    assert contract.model_artifact_path == "model"
+    assert contract.uncertainty_config_artifact == "uncertainty_config.json"
+    assert contract.statistical_validation_artifact == "statistical_validation.json"
+    assert contract.uncertainty_sha256_tag == "uncertainty_config_sha256"
 
-    # All 5 CLIs must exit 2 for unfrozen/undelivered IEEE artifacts
-    assert fetch_main(["--model-family", "ieee"]) == EXIT_INFRA_ERROR
-    assert populate_main(["--model-family", "ieee"]) == EXIT_INFRA_ERROR
-    assert conformal_main(["--model-family", "ieee"]) == EXIT_INFRA_ERROR
-    assert gate_main(["--model-family", "ieee"]) == EXIT_INFRA_ERROR
-    assert promote_main(["--model-family", "ieee"]) == EXIT_INFRA_ERROR
+    thresholds = load_gate_thresholds(family=ieee)
+    assert thresholds.model_name == "ieee-cis-fraud-detector"
+    assert thresholds.experiment_name == "ieee-cis-fraud-benchmark"
+    assert thresholds.max_expected_review_rate == pytest.approx(0.10)
+    assert thresholds.require_empirical_coverage is False
+    assert "model_family" in thresholds.required_run_tags
+
+    # Real IEEE benchmark CSV & statistical validation artifact must parse cleanly
+    assert ieee.benchmark_csv_path is not None and ieee.benchmark_csv_path.exists()
+    df = pd.read_csv(ieee.benchmark_csv_path)
+    for model_code in ("lr", "rf", "svm", "mlp", "xgb"):
+        metrics = _extract_benchmark_metrics(
+            df,
+            model_code,
+            source_path=ieee.benchmark_csv_path,
+            protocol=ieee.benchmark_protocol,
+        )
+        assert "roc_auc" in metrics and "pr_auc" in metrics
+
+    assert ieee.statistics_json_path is not None and ieee.statistics_json_path.exists()
+    stat_payload = json.loads(ieee.statistics_json_path.read_text(encoding="utf-8"))
+    stat_ok, stat_failures, _ = validate_statistical_artifact(stat_payload, thresholds)
+    assert stat_ok is True, stat_failures
 
 
 def test_cross_family_overrides_are_rejected(tmp_path: Path) -> None:
@@ -233,100 +251,14 @@ def test_cross_family_overrides_are_rejected(tmp_path: Path) -> None:
         load_gate_thresholds(bad_yaml, family=ieee)
 
 
-def test_ieee_conformal_eval_disables_paysim_fallbacks(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Verify IEEE uses its own contract module and never reads PaySim fallback metrics/aliases."""
-
-    @dataclass(frozen=True)
-    class _FakeIeeeConfig:
-        method: str
-        confidence_level: float
-        q_hat_fraud: float
-        q_hat_legit: float
-        metrics_summary: dict[str, Any]
-
-        @classmethod
-        def from_dict(cls, data: dict[str, Any]) -> _FakeIeeeConfig:
-            required = (
-                "method",
-                "confidence_level",
-                "q_hat_fraud",
-                "q_hat_legit",
-                "metrics_summary",
-            )
-            missing = [k for k in required if k not in data]
-            if missing:
-                raise ValueError(f"Missing required keys: {missing}")
-            return cls(
-                method=str(data["method"]),
-                confidence_level=float(data["confidence_level"]),
-                q_hat_fraud=float(data["q_hat_fraud"]),
-                q_hat_legit=float(data["q_hat_legit"]),
-                metrics_summary=dict(data["metrics_summary"]),
-            )
-
-    def _ieee_sha(cfg: Any) -> str:
-        payload = cfg.__dict__ if hasattr(cfg, "__dict__") else dict(cfg)
-        raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        return hashlib.sha256(raw).hexdigest()
-
-    def _ieee_verify(
-        *,
-        expected_sha256: str,
-        config: Any,
-        raw_bytes: bytes | None = None,
-        raw_dict: dict[str, Any] | None = None,
-    ) -> bool:
-        del raw_bytes, raw_dict
-        return _ieee_sha(config) == expected_sha256.strip().lower()
-
-    fake_pkg = types.ModuleType("ml.ieee")
-    fake_mod = types.ModuleType("ml.ieee.artifact_contract")
-    fake_mod.MODEL_ARTIFACT_PATH = "model"
-    fake_mod.UNCERTAINTY_CONFIG_ARTIFACT = "uncertainty_config.json"
-    fake_mod.UNCERTAINTY_SHA256_TAG = "uncertainty_config_sha256"
-    fake_mod.STATISTICAL_VALIDATION_ARTIFACT = "statistical_validation.json"
-    fake_mod.UncertaintyConfig = _FakeIeeeConfig
-    fake_mod.compute_uncertainty_sha256 = _ieee_sha
-    fake_mod.verify_uncertainty_sha256 = _ieee_verify
-
-    monkeypatch.setitem(sys.modules, "ml.ieee", fake_pkg)
-    monkeypatch.setitem(sys.modules, "ml.ieee.artifact_contract", fake_mod)
-
-    raw_cfg = {
-        "method": "mondrian_conformal",
-        "confidence_level": 0.95,
-        "q_hat_fraud": 0.25,
-        "q_hat_legit": 0.15,
-        "metrics_summary": {
-            "coverage_legit": 0.96,
-            "coverage_fraud": 0.96,
-            "expected_review_rate": 0.08,
-        },
-    }
-    sha = _ieee_sha(_FakeIeeeConfig.from_dict(raw_cfg))
-    thresholds = GateThresholds(
-        schema_version="1.0",
-        model_name="ieee-cis-fraud-detector",
-        experiment_name="ieee-cis-fraud-benchmark",
-        min_pr_auc=0.5,
-        min_roc_auc=0.8,
-        min_f1=0.4,
-        min_recall=0.4,
-        max_brier_score=0.2,
-        max_expected_review_rate=0.10,
-        max_inference_p95_ms=300.0,
-        require_empirical_coverage=True,
-        finite_sample_tolerance=0.005,
-        statistical_validation_required=True,
-        statistical_artifact_name="statistical_validation.json",
-        max_friedman_p_value=0.05,
-        require_wilcoxon_holm_superiority=True,
-        max_wilcoxon_holm_p_value=0.05,
-        forbidden_production_data_sources=("synthetic",),
-        required_run_tags=("data_source", "uncertainty_config_sha256"),
-    )
+def test_ieee_conformal_eval_with_real_package_config_no_fallbacks() -> None:
+    """Verify real Role 4 package_ieee/uncertainty_config.json (confidence_level=null) works strictly."""
+    ieee = get_model_family("ieee")
+    thresholds = load_gate_thresholds(family=ieee)
+    raw_bytes = ieee.uncertainty_json_path.read_bytes()
+    raw_cfg = json.loads(raw_bytes.decode("utf-8"))
+    sha = ieee_sha256(raw_cfg)
+    summary = raw_cfg["metrics_summary"]
 
     # 1. Missing top-level metrics must FAIL (no fallback to metrics_summary or PaySim alias)
     res_missing = verify_conformal_artifact_and_coverage(
@@ -334,60 +266,124 @@ def test_ieee_conformal_eval_disables_paysim_fallbacks(
         run_tags={"uncertainty_config_sha256": sha},
         run_metrics={"human_review_rate_transfer_cashout": 0.05},
         raw_config=raw_cfg,
-        raw_bytes=json.dumps(raw_cfg).encode("utf-8"),
+        raw_bytes=raw_bytes,
         thresholds=thresholds,
         family="ieee",
     )
     assert res_missing.passed is False
-    assert any("coverage_legit" in f for f in res_missing.failures)
-    assert any("coverage_fraud" in f for f in res_missing.failures)
     assert any("expected_review_rate" in f for f in res_missing.failures)
 
-    # 2. Complete top-level metrics within 10% E4 budget must PASS
+    # 2. Complete top-level E4 review metric passes with confidence_level=None
     res_ok = verify_conformal_artifact_and_coverage(
         run_id="run-2",
         run_tags={"uncertainty_config_sha256": sha},
-        run_metrics={
-            "coverage_legit": 0.955,
-            "coverage_fraud": 0.952,
-            "expected_review_rate": 0.095,
-        },
+        run_metrics={"expected_review_rate": float(summary["expected_review_rate"])},
         raw_config=raw_cfg,
-        raw_bytes=json.dumps(raw_cfg).encode("utf-8"),
+        raw_bytes=raw_bytes,
         thresholds=thresholds,
         family="ieee",
     )
     assert res_ok.passed is True
+    assert res_ok.confidence_level is None
+    assert res_ok.min_required_coverage is None
     assert res_ok.sha256_verified is True
 
     # 3. Missing SHA-256 tag must FAIL
     res_no_sha = verify_conformal_artifact_and_coverage(
         run_id="run-3",
         run_tags={},
-        run_metrics={
-            "coverage_legit": 0.955,
-            "coverage_fraud": 0.952,
-            "expected_review_rate": 0.095,
-        },
+        run_metrics={"expected_review_rate": float(summary["expected_review_rate"])},
         raw_config=raw_cfg,
-        raw_bytes=json.dumps(raw_cfg).encode("utf-8"),
+        raw_bytes=raw_bytes,
         thresholds=thresholds,
         family="ieee",
     )
     assert res_no_sha.passed is False
     assert res_no_sha.sha256_verified is False
 
-    # 4. Missing required key in IEEE config must fail fast with PipelineInfraError
+    # 4. Missing or unknown config key must fail fast with PipelineInfraError
     with pytest.raises(PipelineInfraError, match="Malformed"):
         verify_conformal_artifact_and_coverage(
             run_id="run-4",
             run_tags={"uncertainty_config_sha256": sha},
             run_metrics={},
-            raw_config={"method": "mondrian_conformal"},
+            raw_config={"method": "budget_constrained"},
             raw_bytes=b"{}",
             thresholds=thresholds,
             family="ieee",
         )
+
+    extra_cfg = {**raw_cfg, "unexpected_key": 123}
+    with pytest.raises(PipelineInfraError, match="Malformed"):
+        verify_conformal_artifact_and_coverage(
+            run_id="run-5",
+            run_tags={"uncertainty_config_sha256": sha},
+            run_metrics={},
+            raw_config=extra_cfg,
+            raw_bytes=json.dumps(extra_cfg).encode("utf-8"),
+            thresholds=thresholds,
+            family="ieee",
+        )
+
+
+def test_ieee_load_champion_pipeline_requires_calibrated_model_wrapper(
+    tmp_path: Path,
+) -> None:
+    """Verify populate_mlflow loads IeeeCalibratedModel and refuses raw uncalibrated Pipeline."""
+    from sklearn.compose import ColumnTransformer
+    from sklearn.preprocessing import FunctionTransformer
+
+    ieee = get_model_family("ieee")
+    raw_cfg = json.loads(ieee.uncertainty_json_path.read_text(encoding="utf-8"))
+    expected_cols = list(raw_cfg["transformed_feature_names"])
+
+    X = pd.DataFrame(
+        np.tile(np.linspace(0.0, 1.0, len(expected_cols)), (6, 1)),
+        columns=expected_cols,
+    )
+    y = np.array([0, 0, 0, 1, 1, 1], dtype=int)
+
+    pre = ColumnTransformer(
+        transformers=[
+            ("id", FunctionTransformer(feature_names_out="one-to-one"), expected_cols)
+        ],
+        verbose_feature_names_out=False,
+    )
+    base_pipe = Pipeline(
+        steps=[
+            ("preprocessor", pre),
+            (
+                "classifier",
+                XGBClassifier(
+                    n_estimators=2,
+                    max_depth=2,
+                    random_state=42,
+                    eval_metric="logloss",
+                ),
+            ),
+        ]
+    )
+    base_pipe.fit(X, y)
+
+    # 1. Missing 'model' wrapper MUST be rejected (refuse uncalibrated Pipeline)
+    uncalibrated_path = tmp_path / "uncalibrated_ieee.joblib"
+    joblib.dump({"pipeline": base_pipe, "config": raw_cfg}, uncalibrated_path)
+    with pytest.raises(
+        PipelineInfraError, match="Refusing to register the uncalibrated"
+    ):
+        load_champion_pipeline(local_model_path=uncalibrated_path, family="ieee")
+
+    # 2. Valid IeeeCalibratedModel wrapper MUST be returned directly
+    cal = IeeeProbabilityCalibrator.fit(
+        base_pipe.predict_proba(X)[:, 1], y, method="platt"
+    )
+    calibrated = IeeeCalibratedModel(base_pipe, cal)
+    valid_path = tmp_path / "calibrated_ieee.joblib"
+    joblib.dump(
+        {"model": calibrated, "pipeline": base_pipe, "config": raw_cfg}, valid_path
+    )
+    loaded = load_champion_pipeline(local_model_path=valid_path, family="ieee")
+    assert isinstance(loaded, IeeeCalibratedModel)
 
 
 def test_validate_gate_and_promote_reject_mismatched_data_source(
