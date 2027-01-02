@@ -79,6 +79,38 @@ class IeeeProbabilityCalibrator:
         return self.transform(raw_probs)
 
 
+class IeeeCalibratedModel:
+    """Serving/package wrapper: base pipeline + probability calibrator.
+
+    ``predict_proba`` returns calibrated two-class probabilities; the raw
+    preprocessor/classifier steps remain accessible via ``named_steps``.
+    Picklable by joblib with the rest of the artifact.
+    """
+
+    def __init__(
+        self,
+        base_pipeline: Any,
+        calibrator: IeeeProbabilityCalibrator,
+    ) -> None:
+        self.base_pipeline = base_pipeline
+        self.calibrator = calibrator
+
+    @property
+    def named_steps(self) -> dict[str, Any]:
+        return dict(getattr(self.base_pipeline, "named_steps", {}))
+
+    def raw_predict_proba(self, X: Any) -> np.ndarray:
+        return np.asarray(self.base_pipeline.predict_proba(X)[:, 1], dtype=float)
+
+    def predict_proba(self, X: Any) -> np.ndarray:
+        raw = self.raw_predict_proba(X)
+        p = np.clip(self.calibrator.transform(raw), 0.0, 1.0)
+        return np.column_stack([1.0 - p, p])
+
+    def predict(self, X: Any) -> np.ndarray:
+        return (self.predict_proba(X)[:, 1] >= 0.5).astype(int)
+
+
 def fit_calibrator_candidates(
     raw_prob_fit: np.ndarray,
     y_fit: np.ndarray,

@@ -1,0 +1,292 @@
+{
+  "schema_version": "1.0",
+  "model": "ieee-cis-fraud-detector",
+  "model_family": "IEEE_CIS",
+  "package_version": "1.0.0",
+  "generated_at": "2027-01-02T17:52:16.131786+00:00",
+  "policy": {
+    "method": "budget_constrained",
+    "t_low": 0.07900110482023648,
+    "t_high": 0.5093979229182515,
+    "q_hat_legit": 0.5093979229182515,
+    "q_hat_fraud": 0.9209988951797635
+  },
+  "cases": [
+    {
+      "name": "approve_cold_start_us",
+      "request": {
+        "schema_version": "1.0",
+        "request_id": "550e8400-e29b-41d4-a716-446655440001",
+        "features": {
+          "amount": 19.92,
+          "product_code": "C",
+          "billing_email_domain": "yahoo.fr",
+          "billing_country": null,
+          "device_type": null,
+          "event_time": "2027-01-02T14:00:00Z",
+          "card_network": "visa",
+          "card_type": "debit",
+          "billing_region": null,
+          "device_info": null,
+          "buyer_history": {
+            "tx_count": 0,
+            "tx_count_24h": 0,
+            "tx_count_7d": 0,
+            "days_since_prev_tx": null,
+            "mean_amount": null,
+            "has_history": false
+          }
+        }
+      },
+      "expected": {
+        "fraud_probability": 0.000841,
+        "prediction_set": [
+          "legit"
+        ],
+        "action": "ALLOW",
+        "uncertainty_score": 0.009806
+      }
+    },
+    {
+      "name": "approve_known_history_us",
+      "request": {
+        "schema_version": "1.0",
+        "request_id": "550e8400-e29b-41d4-a716-446655440002",
+        "features": {
+          "amount": 35.95,
+          "product_code": "W",
+          "billing_email_domain": null,
+          "billing_country": "US",
+          "device_type": null,
+          "event_time": "2027-01-02T01:00:00Z",
+          "card_network": "mastercard",
+          "card_type": "debit",
+          "billing_region": "110",
+          "device_info": null,
+          "buyer_history": {
+            "tx_count": 13537,
+            "tx_count_24h": 446,
+            "tx_count_7d": 1135,
+            "days_since_prev_tx": 0.00431712962962963,
+            "mean_amount": 101.91746472629738,
+            "has_history": true
+          }
+        }
+      },
+      "expected": {
+        "fraud_probability": 0.000376,
+        "prediction_set": [
+          "legit"
+        ],
+        "action": "ALLOW",
+        "uncertainty_score": 0.004817
+      }
+    },
+    {
+      "name": "review_mid_risk_us",
+      "request": {
+        "schema_version": "1.0",
+        "request_id": "550e8400-e29b-41d4-a716-446655440003",
+        "features": {
+          "amount": 897.0,
+          "product_code": "W",
+          "billing_email_domain": "gmail.com",
+          "billing_country": "US",
+          "device_type": null,
+          "event_time": "2027-01-02T16:00:00Z",
+          "card_network": "discover",
+          "card_type": "credit",
+          "billing_region": "441",
+          "device_info": null,
+          "buyer_history": {
+            "tx_count": 4074,
+            "tx_count_24h": 13,
+            "tx_count_7d": 143,
+            "days_since_prev_tx": 0.004155092592592592,
+            "mean_amount": 263.9697864506591,
+            "has_history": true
+          }
+        }
+      },
+      "expected": {
+        "fraud_probability": 0.294463,
+        "prediction_set": [
+          "legit",
+          "fraud"
+        ],
+        "action": "HUMAN_REVIEW",
+        "uncertainty_score": 0.874416
+      }
+    },
+    {
+      "name": "reject_high_risk",
+      "request": {
+        "schema_version": "1.0",
+        "request_id": "550e8400-e29b-41d4-a716-446655440004",
+        "features": {
+          "amount": 450.0,
+          "product_code": "H",
+          "billing_email_domain": "outlook.com",
+          "billing_country": "US",
+          "device_type": "mobile",
+          "event_time": "2027-01-02T08:00:00Z",
+          "card_network": "mastercard",
+          "card_type": "credit",
+          "billing_region": "110",
+          "device_info": "ios",
+          "buyer_history": {
+            "tx_count": 315,
+            "tx_count_24h": 3,
+            "tx_count_7d": 8,
+            "days_since_prev_tx": 0.30844907407407407,
+            "mean_amount": 191.87105396825385,
+            "has_history": true
+          }
+        }
+      },
+      "expected": {
+        "fraud_probability": 0.936409,
+        "prediction_set": [
+          "fraud"
+        ],
+        "action": "BLOCK",
+        "uncertainty_score": 0.341538
+      }
+    },
+    {
+      "name": "review_non_us_missing_country",
+      "request": {
+        "schema_version": "1.0",
+        "request_id": "550e8400-e29b-41d4-a716-446655440005",
+        "features": {
+          "amount": 26.252,
+          "product_code": "C",
+          "billing_email_domain": "gmail.com",
+          "billing_country": null,
+          "device_type": "desktop",
+          "event_time": "2027-01-02T01:00:00Z",
+          "card_network": "mastercard",
+          "card_type": "credit",
+          "billing_region": null,
+          "device_info": "windows",
+          "buyer_history": {
+            "tx_count": 826,
+            "tx_count_24h": 2,
+            "tx_count_7d": 18,
+            "days_since_prev_tx": 0.0009490740740740741,
+            "mean_amount": 40.35598305084744,
+            "has_history": true
+          }
+        }
+      },
+      "expected": {
+        "fraud_probability": 0.294299,
+        "prediction_set": [
+          "legit",
+          "fraud"
+        ],
+        "action": "HUMAN_REVIEW",
+        "uncertainty_score": 0.87421
+      }
+    },
+    {
+      "name": "synthetic_all_optional_nulls",
+      "request": {
+        "schema_version": "1.0",
+        "request_id": "550e8400-e29b-41d4-a716-446655440006",
+        "features": {
+          "amount": 149.99,
+          "product_code": "W",
+          "billing_email_domain": "gmail.com",
+          "billing_country": null,
+          "device_type": null,
+          "event_time": "2027-01-02T12:00:00Z",
+          "card_network": null,
+          "card_type": null,
+          "billing_region": null,
+          "device_info": null,
+          "buyer_history": null
+        }
+      },
+      "expected": {
+        "fraud_probability": 0.049358,
+        "prediction_set": [
+          "legit"
+        ],
+        "action": "ALLOW",
+        "uncertainty_score": 0.283665
+      }
+    },
+    {
+      "name": "synthetic_unknown_domain_region",
+      "request": {
+        "schema_version": "1.0",
+        "request_id": "550e8400-e29b-41d4-a716-446655440007",
+        "features": {
+          "amount": 89.5,
+          "product_code": "R",
+          "billing_email_domain": "brand-new-domain.example",
+          "billing_country": "US",
+          "device_type": "desktop",
+          "event_time": "2027-01-02T14:00:00Z",
+          "card_network": "visa",
+          "card_type": "debit",
+          "billing_region": "CA",
+          "device_info": "Windows",
+          "buyer_history": {
+            "tx_count": 0,
+            "tx_count_24h": 0,
+            "tx_count_7d": 0,
+            "days_since_prev_tx": null,
+            "mean_amount": null,
+            "has_history": false
+          }
+        }
+      },
+      "expected": {
+        "fraud_probability": 0.000873,
+        "prediction_set": [
+          "legit"
+        ],
+        "action": "ALLOW",
+        "uncertainty_score": 0.01013
+      }
+    },
+    {
+      "name": "synthetic_high_history_anomaly",
+      "request": {
+        "schema_version": "1.0",
+        "request_id": "550e8400-e29b-41d4-a716-446655440008",
+        "features": {
+          "amount": 899.99,
+          "product_code": "C",
+          "billing_email_domain": "outlook.com",
+          "billing_country": "US",
+          "device_type": "mobile",
+          "event_time": "2027-01-02T03:00:00Z",
+          "card_network": "discover",
+          "card_type": "credit",
+          "billing_region": "299",
+          "device_info": "Android",
+          "buyer_history": {
+            "tx_count": 5,
+            "tx_count_24h": 2,
+            "tx_count_7d": 5,
+            "days_since_prev_tx": 1.2,
+            "mean_amount": 45.0,
+            "has_history": true
+          }
+        }
+      },
+      "expected": {
+        "fraud_probability": 0.387392,
+        "prediction_set": [
+          "legit",
+          "fraud"
+        ],
+        "action": "HUMAN_REVIEW",
+        "uncertainty_score": 0.963096
+      }
+    }
+  ]
+}

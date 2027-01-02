@@ -6,6 +6,7 @@ import pytest
 
 from ml.ieee.artifact_contract import IeeeUncertaintyConfig
 from ml.ieee.calibration import (
+    IeeeCalibratedModel,
     IeeeProbabilityCalibrator,
     budget_thresholds,
     conformal_quantile,
@@ -84,3 +85,20 @@ def test_decision_mix_and_budget_thresholds() -> None:
         "fraud",
     }
     assert prediction_set(min(1.0, band["t_high"] + 0.01), cfg) == ["fraud"]
+
+
+def test_calibrated_model_wrapper_shapes() -> None:
+    class DummyPipeline:
+        named_steps = {}
+
+        def predict_proba(self, X):
+            p = np.array([0.2, 0.8])
+            return np.column_stack([1 - p, p])
+
+    calibrator = IeeeProbabilityCalibrator(method="identity")
+    model = IeeeCalibratedModel(DummyPipeline(), calibrator)
+    out = model.predict_proba(None)
+    assert out.shape == (2, 2)
+    assert np.allclose(out.sum(axis=1), 1.0)
+    assert model.predict(None).tolist() == [0, 1]
+    assert model.raw_predict_proba(None).tolist() == [0.2, 0.8]
