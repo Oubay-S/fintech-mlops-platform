@@ -12,10 +12,10 @@ labels:
 
 images:
   - name: ghcr.io/oubay-s/fintech-mlflow
-    newTag: e9c96747b76ebee73b19988f8a186a0d1128e307
+    newTag: 23d7bf6b3051c96b018d995c232f98e7b68a3118
   # mlflow-seed Job runs the ml-serving image (it embeds the pipeline scripts).
   - name: ghcr.io/oubay-s/fintech-ml-serving
-    newTag: e9c96747b76ebee73b19988f8a186a0d1128e307
+    newTag: 23d7bf6b3051c96b018d995c232f98e7b68a3118
 
 # One-shot bootstrap/seed Jobs are immutable once created. Use client-side
 # apply for them (per-resource override) so Argo CD's server-side dry-run does
