@@ -13,13 +13,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # - gunicorn is required by `mlflow server --workers`
 # - pillow 13.0.0 / GitPython 3.1.59 / certifi 2026.11.20 fix CRITICAL CVEs
 #   flagged in the old image (CVE-2026-*)
-# - psycopg2-binary + boto3 provide the PostgreSQL store and MinIO/S3 client.
+# - psycopg[binary] (v3) is required by SQLAlchemy 2.1 for postgresql:// URLs
+#   (MLflow 3.19 resolves SQLAlchemy 2.1; psycopg2-binary alone fails with
+#   "No module named 'psycopg'"). Keep psycopg2-binary for compatibility.
+# - boto3 provides the MinIO/S3 client.
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir \
       "mlflow==3.19.0" \
       "pyarrow==26.0.1" \
       "numpy==2.2.6" \
       "gunicorn==25.3.0" \
+      "psycopg[binary]==3.3.11" \
       "psycopg2-binary==2.9.13" \
       "boto3==1.35.90" \
       "pillow==13.0.0" \

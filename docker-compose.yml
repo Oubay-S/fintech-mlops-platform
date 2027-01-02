@@ -133,7 +133,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 400M
+          # MLflow 3.19 + 2 workers peaked above 1.5Gi on K8s; keep the same 3Gi cap.
+          memory: 3072M
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/health')\" || exit 1"]
       interval: 15s
