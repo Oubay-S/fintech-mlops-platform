@@ -52,6 +52,12 @@ public class Transfer {
     @Column(nullable = false)
     private boolean degraded;
 
+    @Column(name = "sender_old_balance", precision = 19, scale = 2)
+    private BigDecimal senderOldBalance;
+
+    @Column(name = "receiver_old_balance", precision = 19, scale = 2)
+    private BigDecimal receiverOldBalance;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -181,6 +187,22 @@ public class Transfer {
 
     public void setDegraded(boolean degraded) {
         this.degraded = degraded;
+    }
+
+    public BigDecimal getSenderOldBalance() {
+        return senderOldBalance;
+    }
+
+    public void setSenderOldBalance(BigDecimal senderOldBalance) {
+        this.senderOldBalance = senderOldBalance != null ? senderOldBalance.setScale(2, RoundingMode.HALF_UP) : null;
+    }
+
+    public BigDecimal getReceiverOldBalance() {
+        return receiverOldBalance;
+    }
+
+    public void setReceiverOldBalance(BigDecimal receiverOldBalance) {
+        this.receiverOldBalance = receiverOldBalance != null ? receiverOldBalance.setScale(2, RoundingMode.HALF_UP) : null;
     }
 
     public Instant getCreatedAt() {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -16,12 +17,16 @@ from ml.serving.model_loader import ModelRegistryHolder
 from ml.serving.predictor import TrainedModelPredictor
 
 
-def build_trained_sklearn_pipeline() -> tuple[Pipeline, UncertaintyConfigContract]:
+def build_trained_sklearn_pipeline(
+    classifier: Any | None = None,
+) -> tuple[Pipeline, UncertaintyConfigContract]:
     """Train a fast, deterministic sklearn Pipeline on synthetic PaySim rows.
 
-    Returns a real fitted `Pipeline(preprocessor, LogisticRegression)` and an
+    Returns a real fitted `Pipeline(preprocessor, classifier)` and an
     `UncertaintyConfigContract` so all serving tests run through the true
     ML inference and split-conformal pipeline without heuristic shortcuts.
+    Defaults to LogisticRegression; pass a tree classifier to exercise the
+    `explanations: null` path of the champion XGBoost model.
     """
     rows = [
         # Legitimate low-drain payments/transfers
@@ -94,10 +99,12 @@ def build_trained_sklearn_pipeline() -> tuple[Pipeline, UncertaintyConfigContrac
     labels = [0, 0, 0, 0, 1, 1, 1, 1]
     feature_df = build_features(pd.DataFrame(rows))
 
+    if classifier is None:
+        classifier = LogisticRegression(C=5.0, max_iter=200, random_state=42)
     pipeline = Pipeline(
         steps=[
             ("preprocessor", build_preprocessor()),
-            ("classifier", LogisticRegression(C=5.0, max_iter=200, random_state=42)),
+            ("classifier", classifier),
         ]
     )
     pipeline.fit(feature_df, labels)

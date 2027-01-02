@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sklearn.tree import DecisionTreeClassifier
 
 from ml.common.artifact_contract import UncertaintyConfigContract
 from ml.serving.config import ServingSettings
@@ -181,6 +182,43 @@ def test_predict_confident_fraud_block(
     assert data["fraud_probability"] > 0.65
     assert data["explanations"] is not None
     assert len(data["explanations"]) > 0
+
+
+def test_predict_tree_model_returns_null_explanations(
+    test_settings: ServingSettings,
+) -> None:
+    """Unsupported tree models (e.g. sklearn DecisionTreeClassifier) have no coef_/get_booster -> null."""
+    tree = DecisionTreeClassifier(max_depth=2, random_state=42)
+    pipeline, uncertainty_config = build_trained_sklearn_pipeline(classifier=tree)
+    tree_predictor = TrainedModelPredictor(
+        model=pipeline,
+        uncertainty_config=uncertainty_config,
+        model_name="fraud-detector",
+        model_version="3",
+        model_alias="production",
+        run_id="run-treemodel-0001",
+    )
+    holder = ModelRegistryHolder(test_settings)
+    holder.set_predictor(tree_predictor, load_seconds=0.01)
+    client = TestClient(create_app(settings=test_settings, holder=holder))
+
+    resp = client.post(
+        "/predict",
+        json={
+            "schema_version": "1.0",
+            "request_id": str(uuid4()),
+            "features": {
+                "type": "TRANSFER",
+                "amount": 250000.0,
+                "sender_old_balance": 250000.0,
+                "sender_new_balance": 0.0,
+                "receiver_old_balance": 0.0,
+                "receiver_new_balance": 250000.0,
+            },
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["explanations"] is None
 
 
 def test_predict_uncertain_ambiguous_and_empty_sets(

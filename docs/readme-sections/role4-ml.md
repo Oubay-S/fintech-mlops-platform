@@ -54,9 +54,9 @@ Report: `ml/training/docs/conformal_decision_report.md`.
   `uncertainty_config.json`, `parity_cases.json`, `metrics_summary.json`).
 - Feature contract: `ml/training/docs/feature_list_v1.md` (v1.2, frozen; V2.3
   companion).
-- Public model release: **`model-v1.0.0`** now; **`model-v1.1.0`** (V2.3
-  R5 metrics/config) prepared for release after this PR merges — see
-  `https://github.com/Oubay-S/fintech-mlops-platform/releases`.
+- Public model releases: **`model-v1.0.0`** and **`model-v1.1.0`** (V2.3 R5
+  metrics/config; latest) — see
+  `https://github.com/Oubay-S/fintech-mlops-platform/releases/tag/model-v1.1.0`.
 - Serving parity: 6/6 golden cases, `max |Δ| = 0.0`; serving docs:
   `docs/mlops-serving-team-handoff.md`.
 - Visualisations: `ml/visualization/data/{pca,tsne,umap}.json` (5,000 points).
@@ -75,9 +75,9 @@ Report: `ml/training/docs/conformal_decision_report.md`.
    holdout is the realistic drift check.
 6. **Prevalence shift:** app-valid traffic has a ~2.9% fraud rate, not the
    0.129% all-types / 0.297% in-scope rate.
-7. **Full-drain UX:** a legitimate whole-balance transfer is rejected by R3;
-   near-drain R5 covers 95–99% at ratio 0.95. The product policy for legitimate
-   full drains remains open.
+7. **Full-drain UX (decided):** keep R3 reject for a whole-balance drain and
+   document the limitation; near-drain R5 covers 95–99% at ratio 0.95. The
+   legitimate-user UX is deferred to a future product iteration.
 8. **Synthetic data only:** not validated on real money, real users, or unseen
    real-world mule behaviour.
 
@@ -86,6 +86,8 @@ Report: `ml/training/docs/conformal_decision_report.md`.
 `ml/load-tests/locustfile.py` implements **Normal 20 RPS → High 100 RPS →
 Overload 300 RPS → Recovery 20 RPS** against the public API, with fresh
 `Idempotency-Key` per logical request and a V2.3 amount-ratio distribution
-(including 2% near-drain). Scenarios are ready; execution requires a running
-stack (see `ml/load-tests/README.md` and `docs/load-test-report.md` for status
-and results once executed).
+(including 2% near-drain). First run completed on local Docker Compose:
+23,949 requests, 0 server 5xx, but ML Serving's single worker saturated at
+High/Overload and **83.5%** of transfers fell back to `SERVICE_DEGRADED`; the
+report identifies sizing and scenario fixes (now committed) and recommends a
+Kubernetes/gateway re-run. See `docs/load-test-report.md`.

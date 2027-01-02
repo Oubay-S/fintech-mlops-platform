@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -44,6 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.risk.review.retry-after-seconds=30"
 })
 @AutoConfigureMockMvc
+@AutoConfigureObservability
 @ActiveProfiles("test")
 class ReviewQueueBackpressureIntegrationTest {
 
@@ -168,5 +170,11 @@ class ReviewQueueBackpressureIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].snapshot").doesNotExist())
                 .andExpect(jsonPath("$.content[0].decision.decision").value("PENDING_REVIEW"));
+
+        // 6. Prometheus exposes backpressure rejection counter
+        String prom = mockMvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(prom).contains("fintech_review_backpressure_rejections_total");
     }
 }

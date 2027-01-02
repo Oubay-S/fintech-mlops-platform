@@ -176,7 +176,11 @@ class TrainedModelPredictor(Predictor):
     def _extract_fast_explanations(
         self, engineered_df: pd.DataFrame
     ) -> list[FeatureExplanation] | None:
-        """Compute sub-millisecond native feature attributions (linear weights or XGBoost TreeSHAP)."""
+        """Compute sub-millisecond native feature attributions (linear `coef_` or XGBoost exact TreeSHAP).
+
+        Returns `None` cleanly for unsupported estimators (e.g. plain DecisionTreeClassifier)
+        rather than fabricating per-request attributions from global importances.
+        """
         try:
             named_steps: dict[str, Any] = getattr(self._model, "named_steps", {})
             preprocessor = named_steps.get("preprocessor")

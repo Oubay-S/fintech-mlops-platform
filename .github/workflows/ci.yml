@@ -222,13 +222,11 @@ jobs:
             file: ml/serving/Dockerfile
             trivy-exit-code: 1
             build-args: ''
-          # Advisory until the MLflow 2.16.2 -> 3.x upgrade (CRITICAL CVEs in
-          # mlflow, pillow, GitPython, certifi and the Debian 11 base) lands.
           - service: mlflow
             port: 5000
             context: infra/docker/mlflow
             file: infra/docker/mlflow/Dockerfile
-            trivy-exit-code: 0
+            trivy-exit-code: 1
             build-args: ''
     steps:
       - name: Checkout Code
@@ -431,9 +429,6 @@ jobs:
         run: ruff check ml/serving ml/pipeline
 
       - name: Ruff format check
-        # Advisory until the two Role 5 serving test files
-        # (test_monitoring_artifacts.py, test_openapi_drift.py) are formatted.
-        continue-on-error: true
         run: ruff format --check ml/serving ml/pipeline
 
       - name: Pytest
@@ -623,14 +618,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Trivy FS Scanner (blocking on CRITICAL, ml/ excluded)
-        # ml/ is excluded from the blocking gate until Role 5 upgrades MLflow
-        # 2.16.2 (6 CRITICAL CVEs, fixed in 3.11.0); see the advisory scan below.
+      - name: Run Trivy FS Scanner (blocking on CRITICAL, full repository)
+        # MLflow upgraded to 3.11.1 (#63): ml/ is back in the blocking gate.
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'fs'
           scan-ref: '.'
-          skip-dirs: 'ml'
           vuln-type: 'os,library'
           scanners: 'vuln'
           severity: 'CRITICAL'

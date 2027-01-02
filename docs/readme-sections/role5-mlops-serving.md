@@ -28,7 +28,7 @@ flowchart LR
 - **`GET /model-info`:** Exposes active model version/alias, conformal thresholds (`q_hat_fraud`, `q_hat_legit`), and V2.3 validation metrics (`expected_review_rate: 0.043991`, `model_uncertain_rate: 0.009352`, `balance_ratio_high_rate: 0.034639`, `review_balance_ratio: 0.95`, `inference_p95_ms: 8.056`).
 - **`GET /viz/{pca,tsne,umap}`:** Serves the **5,000-point** precomputed PaySim embeddings baked into `ml/serving/Dockerfile` (`VIZ_MAX_POINTS=5000`).
 - **Single-worker thread pinning:** Runs `--workers 1` per pod for exact `prometheus_client` `/metrics` accuracy, with `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, and XGBoost `nthread=1` to eliminate thread contention inside containers.
-- **Verified Results:** `83/83` pytest tests pass locally (including **`6/6` exact Golden Parity** on `model-v1.1.0` with `max |Δp| = 0.0` and `max |Δscore| = 0.0`), `ruff check` + `ruff format --check` pass (`ruff==0.8.4`), and standalone `ml/serving/Dockerfile` verified on `/health/ready`, `/model-info`, `/viz/*` (`5,000` points), and `/predict`.
+- **Verified Results:** `84/84` pytest tests pass locally (including **`6/6` exact Golden Parity** on `model-v1.1.0` with `max |Δp| = 0.0` and `max |Δscore| = 0.0`), `ruff check` + `ruff format --check` pass (`ruff==0.8.4`), and standalone `ml/serving/Dockerfile` verified on `/health/ready`, `/model-info`, `/viz/*` (`5,000` points), and `/predict`.
 
 ### 4. Prometheus & Grafana Observability
 

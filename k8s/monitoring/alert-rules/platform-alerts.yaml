@@ -127,6 +127,21 @@ spec:
               Risk-service may hit its RISK_REVIEW_MAX_OPEN backpressure cap and return
               503 + Retry-After (issue #79).
 
+        - alert: ReviewQueueBackpressureActive
+          expr: |
+            sum(increase(fintech_review_backpressure_rejections_total[5m])) > 0
+          for: 1m
+          labels:
+            severity: warning
+            category: review-queue
+          annotations:
+            summary: "Review queue backpressure is rejecting transfers ({{ $value }} in 5m)"
+            description: >-
+              Risk-service rejected new PENDING_REVIEW decisions with HTTP 503 because
+              active cases reached RISK_REVIEW_MAX_OPEN. Transaction-service released
+              the corresponding Tx1 holds as REJECTED/SYSTEM_ERROR. Check analyst
+              backlog and ML Serving health.
+
         - alert: ReviewCaseAgingHigh
           expr: |
             max(fintech_review_case_oldest_age_seconds) > 3600
