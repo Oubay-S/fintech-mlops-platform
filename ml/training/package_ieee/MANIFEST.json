@@ -1,0 +1,35 @@
+{
+  "generated_at": "2027-01-02T18:22:29.266736+00:00",
+  "model_name": "ieee-cis-fraud-detector",
+  "model_family": "IEEE_CIS",
+  "package_version": "1.0.0",
+  "model_path": "ml/data/processed/ieee/final_ieee_contract_model.joblib",
+  "model_sha256": "1322cc2da34f78335b17f6ee42b25c864a763ec5777ef281de73d94f52b5e7e2",
+  "uncertainty_config_sha256": "f4960fac279c697c9c0bad88521e1e517aadda4ba2bac3eded19604e898d27d6",
+  "parity_cases_sha256": "863f9332ba85566e685d23b756efe3c21a9e2b5d193f28df31313bcff3d454f3",
+  "files": [
+    "uncertainty_config.json",
+    "metrics_summary.json",
+    "model_card.md",
+    "parity_cases.json",
+    "feature_list_v1_ieee.md"
+  ],
+  "feature_list_version": "ieee-v1",
+  "dataset_version": "ieee_cis_v1",
+  "data_source": "ieee-cis",
+  "eval_population": "IEEE-CIS temporal test (final 20%; V3 proxy)",
+  "method": "budget_constrained",
+  "q_hat_legit": 0.5093979229182515,
+  "q_hat_fraud": 0.9209988951797635,
+  "target_review_rate": 0.1,
+  "calibration_method": "platt",
+  "python": "3.11",
+  "pins": {
+    "numpy": "1.26.4",
+    "pandas": "2.2.3",
+    "scipy": "1.14.1",
+    "scikit-learn": "1.6.1",
+    "xgboost": "2.1.4",
+    "joblib": "1.4.2"
+  }
+}

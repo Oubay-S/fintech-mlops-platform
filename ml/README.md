@@ -118,3 +118,53 @@ The notebook imports the same `ml.common` modules as the pipeline, so data loadi
 - The shared preprocessing module (`ml/common/preprocessing.py`) is the single implementation used by training and serving — keep it in sync.
 - Contract features are the six fields from `ml/training/docs/feature_list_v1.md` (v1.2); `isFlaggedFraud`, `step`, and account IDs are never features.
 - Feature work must be computable at decision time from the contract fields.
+
+---
+
+## Part 2 — IEEE-CIS / V3 E-Com Checkout (active, branch `feat/role4-ieee-v3`)
+
+This branch adds the separate IEEE-CIS e-commerce checkout model (`ECOM_PAYMENT`) for `APPLICATION_UPGRADE_PLAN_V3.md`; **PaySim (`ml/common/`, `fraud-detector`, `ml-serving :8000`) stays untouched**. The new package is `ml/ieee/` (contract v1.0 in `../IEEE_FEATURE_CONTRACT_V1.md` at the project root; plan in `../IEEE_V3_ML_PLAN.md`).
+
+- Data: raw IEEE-CIS CSVs live outside the repo (`../ieee-fraud-detection/` by default; override with `IEEE_RAW_DIR`). Parquet caches are git-ignored under `ml/data/ieee/` (`IEEE_CACHE_DIR` override).
+- Modules: `ml/ieee/schema.py` (contract/derived/forbidden features, mappings), `ml/ieee/preprocessing.py` (raw→contract mapping, strict point-in-time `card1` history, temporal/entity-disjoint splits, deterministic preprocessor), `ml/ieee/artifact_contract.py` (`IeeeUncertaintyConfig`, model family `IEEE_CIS`, prediction sets), `ml/ieee/data.py` (cache/loader).
+- P1/P2 artifacts: `ml/training/docs/ieee_eda_report.md`, `ml/training/results/ieee_eda_summary.json`, `ml/training/docs/figures/ieee_*.png`, interactive notebook `ml/training/eda/01_ieee_eda.ipynb`, and tests `ml/training/tests/test_ieee_*.py`.
+- P3 artifacts: `ml/training/docs/ieee_baseline_report.md`, `ml/training/results/ieee_baseline_metrics.json`, `ml/training/docs/figures/ieee_baseline_*.png` (LR + HistGB + XGB; `v3_core` vs `v3_optional`; cold-start/non-US slices).
+- P4 artifacts: `ml/training/configs/ieee_benchmark.yaml`, `ml/training/results/ieee_benchmark_runs.csv` (150 paired rows), `ml/training/results/ieee_benchmark_runs.summary.json`, `ml/training/docs/ieee_benchmark_report.md`, `ml/training/results/ieee_statistical_validation.json`, `ml/training/docs/ieee_statistical_validation.md` (LR/RF/XGB/SVM/MLP × v3_core/v3_optional × 5 folds × 3 seeds; Friedman/Wilcoxon-Holm).
+- P5 artifacts: `ml/training/docs/ieee_conformal_decision_report.md`, `ml/training/results/ieee_conformal_metrics.json`, `ml/training/docs/uncertainty_config_ieee.json` (draft method `budget_constrained`), `ml/training/docs/ieee_robustness_report.md`, `ml/training/results/ieee_robustness_metrics.json`, `ml/training/docs/figures/ieee_conformal_*.png` (calibration, Mondrian sweep 0.50–0.99, E1–E5, temporal + entity-disjoint robustness, cold-start/non-US slices).
+- P6 artifacts: `ml/training/package_ieee/` (config, metrics, model card, 9-case parity fixture, feature list, MANIFEST), model joblib `ml/data/processed/ieee/final_ieee_contract_model.joblib` (git-ignored), `ml/visualization/data/ieee/{pca,tsne,umap}.json` (5,000 points each), `ml/visualization/export_ieee_embeddings.py`, `ml/training/scripts/package_ieee_model.py`, `ml/training/scripts/build_ieee_release_bundle.py`; local release bundle `dist/ieee-cis-fraud-detector-v1.0.0.zip` + SHA-256 + `dist/RELEASE_NOTES_ieee_v1.0.0.md` (not published; pending Role 5/merge).
+
+Commands (from repo root, using `ml/.venv`):
+
+```bash
+# build git-ignored IEEE Parquet caches
+python -m ml.training.scripts.build_ieee_cache
+
+# regenerate IEEE EDA report + summary + figures
+python -m ml.training.scripts.run_ieee_eda
+
+# P3 baseline (LR/HistGB/XGB, v3_core vs v3_optional, slices)
+python -m ml.training.scripts.run_ieee_baseline
+
+# P4 five-model paired benchmark + statistical validation
+python -m ml.training.scripts.run_ieee_benchmark
+python -m ml.training.scripts.run_ieee_statistics
+
+# P5 calibration, Mondrian conformal sweep, E1-E5 decision simulation, robustness
+python -m ml.training.scripts.run_ieee_conformal
+python -m ml.training.scripts.run_ieee_robustness
+
+# P6 package + parity + 5k viz + release bundle
+python -m ml.training.scripts.package_ieee_model
+python -m ml.visualization.export_ieee_embeddings
+python -m ml.training.scripts.build_ieee_release_bundle
+
+# quick benchmark smoke (2 folds, 1 seed; use --append only for exploration)
+python -m ml.training.scripts.run_ieee_benchmark --quick --models lr,xgb --protocol v3_core
+
+# IEEE tests + full ML suite
+pytest ml/training/tests/test_ieee_*.py -q
+pytest ml/ -q
+```
+
+V3 contract summary: 15 contract features + 3 row-wise derived features (18 model inputs); `event_time` (`transfer.created_at`) is consumed for `hour_of_day`; six base `buyerHistory` aggregates come from `risk.decisions`; frequency encoding of email domain/region fits inside the preprocessor on the fit split. Masked Vesta columns and wallet balances are forbidden; no R5 for e-commerce (E1–E5; target E4 ≤10%).
+
