@@ -671,13 +671,14 @@ Logged in `audit-service` only (no customer email noise).
 - **Optional nullable fields:** `billingEmailDomain` (domain only, lowercased, leading `@` stripped — never full email), `billingCountry` (ISO-2 string; ML owns `addr2` mapping), `billingRegion`, `deviceType` (`desktop` | `mobile`), `deviceInfo` (`Windows` | `macOS` | `iOS` | `Android` | `Other` — no `Linux`), `cardNetwork` (`visa` | `mastercard` | `american express` | `discover`), and `cardType` (`debit` | `credit` | `charge card` | `debit or credit`). All are nullable; **missing/null values never trigger `422`**. No real card data (PAN/CVV/expiry).
 - **Evidence-only fields (not sent as ML features):** `shippingCountry`, `userAgentFamily`, `gatewaySlug`, `checkoutSource`, `currency`, item SKU/name/quantity/unitPrice, and wallet balances.
 - **`subject_type` / `transfer_type` / `model_family`:** Recorded in `risk.decisions` as `subject_type = 'ECOM_PAYMENT'`, `transfer_type = 'ECOM_PAYMENT'`, `model_family = 'IEEE_CIS'`.
-- **Point-in-time `buyerHistory` (computed inside `risk-service`):** Queries `risk.decisions` using `idx_decisions_sender_subject_created` covering **all** prior `ECOM_PAYMENT` decisions (including `APPROVED`, `REJECTED`, `PENDING_REVIEW`, and `SERVICE_DEGRADED` — no outcome filter):
+- **Point-in-time `buyerHistory` (computed inside `risk-service`):** Queries `risk.decisions` using `idx_decisions_sender_subject_created` covering **all** prior real `ECOM_PAYMENT` decisions (including `APPROVED`, `REJECTED`, `PENDING_REVIEW`, and `SERVICE_DEGRADED` — no outcome filter, while excluding `stub` decisions):
 
 ```sql
 sender_id = :senderId
 AND subject_type = 'ECOM_PAYMENT'
 AND created_at < :transferCreatedAt
 AND subject_id <> :currentTransferId
+AND (ml_model_name IS NULL OR ml_model_name <> 'stub')
 ```
 
   `risk-service` sends only the **6 base aggregates** (`txCount`, `txCount24h`, `txCount7d`, `daysSincePrevTx`, `meanAmount`, `hasHistory`). Excluded for v1: `device_info_tx_count` and `region_change_flag` (no JSON-scan queries on the hot path).
@@ -685,10 +686,11 @@ AND subject_id <> :currentTransferId
 ### 10.2 Outbound Call: `risk-service` → IEEE-CIS ML Serving (`ieee-cis-serving:8001`)
 
 Behind a new `IeeeCisMlClient` interface with **its own Resilience4j circuit breaker, timeout, and bulkhead** (`ieeeCisServing`):
-- **Separate deployment:** Runs as `ieee-cis-serving:8001` (PaySim `ml-serving:8000` untouched). Model/registry naming: `ieee-cis-fraud-detector`, experiment `ieee-cis-fraud-benchmark`, release tag `model-ieee-v1.0.0`, asset `ieee-cis-fraud-detector-v1.0.0.zip`, `fetch_model --model-family ieee`.
+- **Separate deployment & naming mapping:** Runs as `ieee-cis-serving:8001` (PaySim `ml-serving:8000` untouched; **zero stubs inside `ml/serving_ieee/`**). Naming across roles: `--model-family ieee` (pipeline CLI) · `IEEE_CIS` (backend `risk.decisions.model_family`) · `ieee-cis` (MLflow `data_source` / `ieee-cis-serving:8001` service name) · `ieee-cis-fraud-detector` (registered model name; experiment `ieee-cis-fraud-benchmark`, release tag `model-ieee-v1.0.0`, asset `ieee-cis-fraud-detector-v1.0.0.zip`).
 - **Failure isolation:** If `ieee-cis-serving` is slow or down, **only** `ECOM_PAYMENT` degrades to `PENDING_REVIEW` (`SERVICE_DEGRADED`). PaySim's circuit breaker and `TRANSFER`/`CASH_OUT` traffic are **100% unaffected**.
-- **Configurable endpoint & mode:**
-  - `app.risk.ieee-cis.mode`: `http` (calls real FastAPI endpoint) | `stub` (returns deterministic mock outcomes based on amount/keyword triggers so UI, review queue, and shop polling can be tested end-to-end before ML ships the model).
+- **Configurable endpoint & mode (stub guardrail):**
+  - `app.risk.ieee-cis.mode`: `http` (calls real FastAPI endpoint) | `stub` (returns deterministic mock outcomes based on amount/keyword triggers so UI, review queue, and shop polling can be tested locally before ML ships the model).
+  - **Guardrail:** `stub` is **local/dev only** and **strictly disabled in `demo`/`prod` profiles** (those profiles must configure `http`; startup fails fast if `stub` is active in `demo`/`prod`). Persisted stub decisions are tagged `ml_model_name = 'stub'` so they are excluded from real-model metrics and `buyerHistory`.
   - `app.risk.ieee-cis.base-url`: `http://ieee-cis-serving:8001`.
 - **Formula ownership:** `ml/ieee/preprocessing.py` computes `amount_vs_buyer_mean = amount / (mean_amount_before + 1)`, `log_amount = log1p(amount)`, `hour_of_day` (UTC hour of `event_time`), and `email_domain_frequency`. Java never duplicates ML feature math.
 - **Request payload (`POST /predict`):**
@@ -748,14 +750,14 @@ Behind a new `IeeeCisMlClient` interface with **its own Resilience4j circuit bre
 }
 ```
 
-- **Null & unknown-value handling:** Missing optional fields or absent `buyer_history` are treated as null / cold start (`hasHistory=false`, counts `0`, days/mean `null`) and **never** return `422`. Only malformed required fields (`amount`, `product_code`, `event_time`, `schema_version`, `request_id`, invalid `buyer_history` types) return `422`.
+- **Null & unknown-value handling:** Missing optional fields (including `billing_email_domain: Optional[str] = None`) or absent `buyer_history` are treated as null / cold start (`hasHistory=false`, counts `0`, days/mean `null`) and **never** return `422`. Only malformed required fields (`amount`, `product_code`, `event_time`, `schema_version`, `request_id`, invalid `buyer_history` types) or invalid non-string types on optional string fields return `422`.
 - **Operating target & known caveats:** Target `E4` review rate is **`≤ 10%`** (vs. PaySim's `≤ 5%`). Cold-start (`card1` → `senderId` proxy) calibration and non-US `billingCountry` / `billingRegion` mapping (note: in IEEE-CIS data, `missing` and `OTHER` carry higher base fraud rates than `addr2=87`, ~11.8–12.2% vs. 2.4%) are tracked by Role 4 during EDA/evaluation; if unstable, Role 4 may drop country/region inside ML with zero API change.
 - **Analytics & embeddings:** `/model-info` and `/viz/{method}` reuse the PaySim response schemas (5,000 points per method under `ml/visualization/data/ieee/`). The IEEE `/viz` `type`/color field uses **`product_code`** (`W`/`C`/`R`/`H`/`S`) instead of constant `ECOM_PAYMENT`.
 
 ### 10.3 Remaining External Sign-Offs (Non-Blocking for Backend)
-1. **Role 5 (ML Serving):** Acknowledge `ieee-cis-serving:8001`, nested `MlPredictResponse` reuse, IEEE `/model-info` + `/viz/{method}`, `fetch_model --model-family ieee`, and `gate_thresholds_ieee.yaml`.
+1. **Role 5 (ML Serving):** Freeze `ml/serving_ieee/schemas.py` (with `billing_email_domain: Optional[str] = None`), `ieee-cis-serving:8001` (zero stubs), nested `MlPredictResponse` reuse, IEEE `/model-info` + `/viz/{method}`, `fetch_model.py` tag-filter fix (`--model-family ieee`), and `gate_thresholds_ieee.yaml`.
 2. **Frontend:** Confirm `/viz` `product_code` (`W`/`C`/`R`/`H`/`S`) enum handling and the constrained `deviceInfo` dropdown (`Windows`, `macOS`, `iOS`, `Android`, `Other`, unset/`null`).
-3. **Role 4 (EDA / Training):** Finalize `addr2`/`addr1` mapping, cold-start history-bucket calibration report, and model-card notes on the `card1` → `senderId` proxy.
+3. **Role 4 (EDA / Training):** Align `billing_email_domain` wording in the notice with nullable v1.0 contract, finalize `addr2`/`addr1` mapping, cold-start history-bucket calibration report, and model-card notes on the `card1` → `senderId` proxy. **Release timing:** hold publishing `model-ieee-v1.0.0` on GitHub Releases until Role 5's `fetch_model.py` tag-filter fix lands so PaySim's seed job keeps resolving `model-v1.1.0`.
 
 ---
 
@@ -793,7 +795,7 @@ A deliberately tiny, clean React + Vite static app served by Nginx — visually 
 ### 12.1 Metrics & Logging
 - Reuse existing `fintech_transfers_total` and `fintech_decisions_total` with existing tags (`type=ECOM_PAYMENT`, `subject_type=ECOM_PAYMENT`, `model_family=PAYSIM|IEEE_CIS`, `reason_code=...`).
 - Separate Resilience4j metrics automatically emitted for the `ieeeCisServing` circuit breaker / bulkhead / retry instance.
-- **Alert scoping:** Prometheus review-rate and uncertainty alerts must be scoped per `model_family` / service (`PAYSIM` target `≤ 5%` review rate; `IEEE_CIS` `ECOM_PAYMENT` target `≤ 10%` review rate) so higher e-commerce review budgets never trigger false PaySim alerts.
+- **Alert scoping & stub exclusion:** Prometheus review-rate and uncertainty alerts must be scoped per `model_family` / service (`PAYSIM` target `≤ 5%` review rate; `IEEE_CIS` `ECOM_PAYMENT` target `≤ 10%` review rate) so higher e-commerce review budgets never trigger false PaySim alerts. Real-model dashboards/alerts exclude `ml_model_name = 'stub'`.
 - New lightweight counters:
   - `fintech_checkout_sessions_total{status="CREATED|PAID|DECLINED|UNDER_REVIEW|EXPIRED|CANCELLED"}`
   - `fintech_payment_gateways_total{action="CREATED|UPDATED|DELETED"}`
@@ -808,7 +810,7 @@ A deliberately tiny, clean React + Vite static app served by Nginx — visually 
 | `transaction-service` | `app.ecom.hosted-gateway-base-url` | `http://localhost:3000` | Base URL used to build `checkoutUrl` |
 | `transaction-service` | `app.ecom.allowed-return-origins` | `http://localhost:3002` | Strict allowlist for `returnUrl` origins |
 | `transaction-service` | `app.ecom.session-ttl-seconds` | `900` (15 min) | Expiry for `AWAITING_PAYMENT` sessions |
-| `risk-service` | `app.risk.ieee-cis.mode` | `stub` | `stub` (dev/pre-ML) or `http` (real serving) |
+| `risk-service` | `app.risk.ieee-cis.mode` | `stub` (dev only; `http` in `demo`/`prod`) | `stub` strictly disallowed in `demo`/`prod` (fail fast on startup); stub rows tagged `ml_model_name='stub'` |
 | `risk-service` | `app.risk.ieee-cis.base-url` | `http://ieee-cis-serving:8001` | Base URL for IEEE-CIS FastAPI serving |
 | `api-gateway` | `app.gateway.ecom-allowed-origins` | `http://localhost:3002` | Scoped CORS origins for public checkout routes |
 
@@ -836,9 +838,9 @@ A deliberately tiny, clean React + Vite static app served by Nginx — visually 
    - `GET /admin/ledger/verify` passes **I1, I2, I3** after mixed PaySim + E-Com traffic (including approved, rejected, expired, and analyst-resolved checkouts).
 3. **`risk-service` new tests:**
    - Policy `E1`–`E5`: verifies **no R5 near-drain rule** fires even when purchase ≥ 95% of balance.
-   - `buyerHistory` SQL query includes all prior `ECOM_PAYMENT` decisions (`APPROVED`, `REJECTED`, `PENDING_REVIEW`, `SERVICE_DEGRADED`), strictly filters `created_at < :transferCreatedAt AND subject_id <> :currentTransferId`, and handles cold-start buyers (`hasHistory = false`, counts `0`, days/mean `null`).
+   - `buyerHistory` SQL query includes all prior `ECOM_PAYMENT` decisions (`APPROVED`, `REJECTED`, `PENDING_REVIEW`, `SERVICE_DEGRADED` incl. `NULL` model name), excludes `ml_model_name = 'stub'`, strictly filters `created_at < :transferCreatedAt AND subject_id <> :currentTransferId`, and handles cold-start buyers (`hasHistory = false`, counts `0`, days/mean `null`).
    - All-optional-null request (`cardNetwork`, `cardType`, `billingRegion`, `deviceInfo`, `deviceType`, `billingCountry`, `billingEmailDomain` all `null`) succeeds without `422`.
-   - Stub mode deterministic responses (`APPROVED`, `REJECTED`, `PENDING_REVIEW`).
+   - Stub mode deterministic responses (`APPROVED`, `REJECTED`, `PENDING_REVIEW`) persisted with `ml_model_name = 'stub'`, and startup fails fast if `stub` is enabled under `demo` or `prod` profiles.
    - Circuit breaker isolation: forcing `ieeeCisServing` open degrades `ECOM_PAYMENT` to `PENDING_REVIEW` while PaySim `TRANSFER` still scores `APPROVED` via `mlServing`.
 4. **`api-gateway` tests:**
    - CORS allows configured shop origin on public checkout routes only; rejects unknown origins and does not expose cookies/credentials.
@@ -860,4 +862,4 @@ A deliberately tiny, clean React + Vite static app served by Nginx — visually 
 | **3. Base Frontend + V3 Screens** | Frontend | Build main React app from **Google Stitch design**, then add `/checkout/:sessionId` (with v1.0 optional nullable fields & constrained `deviceInfo` dropdown), `/pay/:slug`, `/gateways`, unified Transactions filter, unified Review Queue filter, and ML Analytics switcher (`product_code` `/viz`) | Phase 2 (or mocked against Section 8 & 10 contracts) |
 | **4. Standalone Lite E-Com Shop** | Frontend | `ecom-shop/` app (catalog covering all 5 `productCode` categories incl. `digital`/`gift-cards`, cart, checkout redirect, polling order status page) | Phase 2 |
 | **5. Infra & Observability** | DevOps | `ecom-shop` Dockerfile, Compose `:3002`, K8s manifests + Ingress, CI job, Grafana panels & alert rules split by `model_family` (`PAYSIM ≤ 5%`, `IEEE_CIS ≤ 10%`) | Phase 4 |
-| **6. IEEE-CIS Real Integration** | ML + Serving + Backend | Deploy `ieee-cis-serving:8001` (`ieee-cis-fraud-detector`, `fetch_model --model-family ieee`, `gate_thresholds_ieee.yaml`) and switch `app.risk.ieee-cis.mode=http` | Role 4 & Role 5 delivery (does **not** block Phases 1–5) |
+| **6. IEEE-CIS Real Integration** | ML + Serving + Backend | Land Role 5 `fetch_model.py` tag-filter fix first, then publish `model-ieee-v1.0.0`; deploy `ieee-cis-serving:8001` (`ieee-cis-fraud-detector`, `gate_thresholds_ieee.yaml`) and switch `app.risk.ieee-cis.mode=http` | Role 4 & Role 5 delivery (does **not** block Phases 1–5) |
