@@ -129,6 +129,7 @@ This branch adds the separate IEEE-CIS e-commerce checkout model (`ECOM_PAYMENT`
 - Modules: `ml/ieee/schema.py` (contract/derived/forbidden features, mappings), `ml/ieee/preprocessing.py` (raw→contract mapping, strict point-in-time `card1` history, temporal/entity-disjoint splits, deterministic preprocessor), `ml/ieee/artifact_contract.py` (`IeeeUncertaintyConfig`, model family `IEEE_CIS`, prediction sets), `ml/ieee/data.py` (cache/loader).
 - P1/P2 artifacts: `ml/training/docs/ieee_eda_report.md`, `ml/training/results/ieee_eda_summary.json`, `ml/training/docs/figures/ieee_*.png`, interactive notebook `ml/training/eda/01_ieee_eda.ipynb`, and tests `ml/training/tests/test_ieee_*.py`.
 - P3 artifacts: `ml/training/docs/ieee_baseline_report.md`, `ml/training/results/ieee_baseline_metrics.json`, `ml/training/docs/figures/ieee_baseline_*.png` (LR + HistGB + XGB; `v3_core` vs `v3_optional`; cold-start/non-US slices).
+- P4 artifacts: `ml/training/configs/ieee_benchmark.yaml`, `ml/training/results/ieee_benchmark_runs.csv` (150 paired rows), `ml/training/results/ieee_benchmark_runs.summary.json`, `ml/training/docs/ieee_benchmark_report.md`, `ml/training/results/ieee_statistical_validation.json`, `ml/training/docs/ieee_statistical_validation.md` (LR/RF/XGB/SVM/MLP × v3_core/v3_optional × 5 folds × 3 seeds; Friedman/Wilcoxon-Holm).
 
 Commands (from repo root, using `ml/.venv`):
 
@@ -141,6 +142,13 @@ python -m ml.training.scripts.run_ieee_eda
 
 # P3 baseline (LR/HistGB/XGB, v3_core vs v3_optional, slices)
 python -m ml.training.scripts.run_ieee_baseline
+
+# P4 five-model paired benchmark + statistical validation
+python -m ml.training.scripts.run_ieee_benchmark
+python -m ml.training.scripts.run_ieee_statistics
+
+# quick benchmark smoke (2 folds, 1 seed; use --append only for exploration)
+python -m ml.training.scripts.run_ieee_benchmark --quick --models lr,xgb --protocol v3_core
 
 # IEEE tests + full ML suite
 pytest ml/training/tests/test_ieee_*.py -q
