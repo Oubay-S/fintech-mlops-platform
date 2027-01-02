@@ -612,7 +612,9 @@ def temporal_split_ieee(
 
     Rows with the same timestamp stay in the same split (no boundary mixing).
     """
-    if not 0 < fit_frac < 1 or not 0 < cal_frac < 1 or fit_frac + cal_frac >= 1:
+    fit_valid = 0.0 < fit_frac < 1.0
+    cal_valid = 0.0 < cal_frac < 1.0
+    if (not fit_valid) or (not cal_valid) or (fit_frac + cal_frac >= 1.0):
         raise ValueError("fit_frac and cal_frac must be in (0, 1) and sum < 1")
     if time_col not in df.columns:
         raise ValueError(f"Missing time column: {time_col}")

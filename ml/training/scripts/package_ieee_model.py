@@ -268,18 +268,13 @@ E3 `{{fraud}}` → reject; E4 uncertain/ambiguous → review; E5 `{{legit}}` →
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
-    parser.add_argument("--benchmark-config", default=str(DEFAULT_BENCHMARK_CONFIG))
-    parser.add_argument("--model", default=str(DEFAULT_MODEL))
-    parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT))
-    parser.add_argument("--feature-list", default=str(FEATURE_LIST_SRC))
     parser.add_argument("--seed", type=int, default=SEED)
     args = parser.parse_args()
 
-    config = IeeeUncertaintyConfig.load(resolve(args.config))
+    config = IeeeUncertaintyConfig.load(DEFAULT_CONFIG)
     config.validate()
     benchmark_config = yaml.safe_load(
-        resolve(args.benchmark_config).read_text(encoding="utf-8")
+        DEFAULT_BENCHMARK_CONFIG.read_text(encoding="utf-8")
     )
     xgb_params = dict(benchmark_config["models"]["xgb"]["params"])
     xgb_params.pop("n_jobs", None)
@@ -330,7 +325,7 @@ def main() -> None:
             )
 
     calibrated_model = IeeeCalibratedModel(base_pipeline=pipeline, calibrator=calibrator)
-    model_path = resolve(args.model)
+    model_path = DEFAULT_MODEL
     model_path.parent.mkdir(parents=True, exist_ok=True)
     artifact = {
         "model_name": config.model_name,
@@ -353,7 +348,7 @@ def main() -> None:
     if not np.allclose(reloaded_probs[:, 1], cal_test, atol=1e-12):
         raise AssertionError("Reloaded calibrated model probabilities differ from P5")
 
-    output_dir = resolve(args.output_dir)
+    output_dir = DEFAULT_OUTPUT
     output_dir.mkdir(parents=True, exist_ok=True)
     generated_at = datetime.now(UTC).isoformat()
 
@@ -406,7 +401,7 @@ def main() -> None:
     )
 
     # 3. Feature list copy.
-    shutil.copyfile(resolve(args.feature_list), output_dir / "feature_list_v1_ieee.md")
+    shutil.copyfile(FEATURE_LIST_SRC, output_dir / "feature_list_v1_ieee.md")
 
     # 4. Parity cases (9 cases: approve/review/reject, cold start, non-US, nulls, unknown, anomaly, product S coverage).
     t_low, t_high = 1.0 - config.q_hat_fraud, config.q_hat_legit

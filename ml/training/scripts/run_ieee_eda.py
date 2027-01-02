@@ -11,7 +11,6 @@ Outputs:
 """
 from __future__ import annotations
 
-import argparse
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -494,19 +493,13 @@ def render_report(summary: dict, figures: list[str]) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", default=str(EDA_REPORT_PATH))
-    parser.add_argument("--summary", default=str(EDA_SUMMARY_PATH))
-    parser.add_argument("--figures-dir", default=str(FIGURES_DIR))
-    args = parser.parse_args()
-
     df = load_ieee()
     manifest = load_cache_manifest()
     summary = build_summary(df, manifest)
 
-    report_path = Path(args.report)
-    summary_path = Path(args.summary)
-    fig_dir = Path(args.figures_dir)
+    report_path = EDA_REPORT_PATH
+    summary_path = EDA_SUMMARY_PATH
+    fig_dir = FIGURES_DIR
     report_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.parent.mkdir(parents=True, exist_ok=True)
 

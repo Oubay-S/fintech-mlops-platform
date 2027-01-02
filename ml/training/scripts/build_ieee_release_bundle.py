@@ -18,7 +18,6 @@ Run from the repository root:
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import shutil
@@ -60,10 +59,7 @@ def _sha256(path: Path) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dist", default=str(DEFAULT_DIST))
-    args = parser.parse_args()
-    dist = Path(args.dist)
+    dist = DEFAULT_DIST
     bundle = dist / BUNDLE_NAME
     if bundle.exists():
         shutil.rmtree(bundle)

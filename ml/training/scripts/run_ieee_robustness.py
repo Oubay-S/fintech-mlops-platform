@@ -367,13 +367,10 @@ def render_report(summary: dict) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
-    parser.add_argument("--report", default=str(REPORT_PATH))
-    parser.add_argument("--metrics", default=str(METRICS_PATH))
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
-    config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
+    config = yaml.safe_load(DEFAULT_CONFIG.read_text(encoding="utf-8"))
     xgb_params = dict(config["models"]["xgb"]["params"])
     xgb_params.pop("n_jobs", None)
     xgb_params["n_jobs"] = -1
@@ -425,8 +422,8 @@ def main() -> None:
         "entity_disjoint": entity,
         "entity_coverage": cov,
     }
-    report_path = resolve(args.report)
-    metrics_path = resolve(args.metrics)
+    report_path = REPORT_PATH
+    metrics_path = METRICS_PATH
     report_path.parent.mkdir(parents=True, exist_ok=True)
     metrics_path.parent.mkdir(parents=True, exist_ok=True)
     metrics_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

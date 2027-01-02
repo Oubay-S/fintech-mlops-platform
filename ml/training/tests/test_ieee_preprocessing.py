@@ -43,7 +43,7 @@ def test_pit_history_strictly_prior_and_windows() -> None:
     assert out["buyer_tx_count_7d"].tolist() == [0, 1, 2, 2, 0]
 
     # Row 2 mean prior amount=10; row 3/4 mean prior amounts=(10+20)/2=15.
-    assert out.loc[0, "mean_amount_before"] != out.loc[0, "mean_amount_before"]  # NaN
+    assert pd.isna(out.loc[0, "mean_amount_before"])
     assert out.loc[1, "mean_amount_before"] == pytest.approx(10.0)
     assert out.loc[2, "mean_amount_before"] == pytest.approx(15.0)
     assert out.loc[3, "mean_amount_before"] == pytest.approx(15.0)

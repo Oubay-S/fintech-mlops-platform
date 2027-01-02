@@ -114,14 +114,12 @@ def export_method(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default=str(DEFAULT_MODEL))
-    parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT))
     parser.add_argument("--sample-size", type=int, default=DEFAULT_SAMPLE)
     parser.add_argument("--methods", default="pca,tsne,umap")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
-    artifact = joblib.load(resolve(args.model))
+    artifact = joblib.load(DEFAULT_MODEL)
     model = artifact["model"]
     pipeline = artifact["pipeline"]
     config = IeeeUncertaintyConfig.from_dict(artifact["config"])
@@ -146,7 +144,7 @@ def main() -> None:
     preprocessor = pipeline.named_steps["preprocessor"]
     transformed = preprocessor.transform(sample)
     probs = model.predict_proba(sample)[:, 1]
-    output_dir = resolve(args.output_dir)
+    output_dir = DEFAULT_OUTPUT
     output_dir.mkdir(parents=True, exist_ok=True)
     methods = [m.strip() for m in args.methods.split(",") if m.strip()]
     results = [

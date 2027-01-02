@@ -270,15 +270,12 @@ def write_json(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--results", default=str(DEFAULT_RESULTS))
-    parser.add_argument("--report", default=str(DEFAULT_REPORT))
-    parser.add_argument("--json", default=str(DEFAULT_JSON))
     parser.add_argument("--expected-blocks", type=int, default=EXPECTED_BLOCKS)
     parser.add_argument("--allow-partial", action="store_true")
     parser.add_argument("--metrics", default="pr_auc,roc_auc,f1,recall")
     args = parser.parse_args()
 
-    results = pd.read_csv(resolve(args.results))
+    results = pd.read_csv(DEFAULT_RESULTS)
     validate_benchmark(
         results,
         expected_models=MODEL_ORDER,
@@ -290,15 +287,15 @@ def main() -> None:
     findings = analyse(results, metrics)
     if not findings:
         raise SystemExit("No complete paired blocks found; run the benchmark first.")
-    write_report(findings, resolve(args.report))
+    write_report(findings, DEFAULT_REPORT)
     json_path = write_json(
         findings,
-        resolve(args.json),
-        results_path=resolve(args.results),
+        DEFAULT_JSON,
+        results_path=DEFAULT_RESULTS,
         metrics=metrics,
     )
     print(f"Findings: {len(findings)}")
-    print(f"Report:   {resolve(args.report)}")
+    print(f"Report:   {DEFAULT_REPORT}")
     print(f"JSON:     {json_path}")
 
 

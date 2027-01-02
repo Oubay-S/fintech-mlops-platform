@@ -280,14 +280,11 @@ def write_report(results: pd.DataFrame, summary: dict, path: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--protocol", default=None, help="comma-separated protocols")
     parser.add_argument("--models", default=None, help="comma-separated model names")
     parser.add_argument("--folds", type=int, default=None)
     parser.add_argument("--seeds", default=None, help="comma-separated seeds")
     parser.add_argument("--quick", action="store_true", help="2 folds, 1 seed")
-    parser.add_argument("--output", default=None)
-    parser.add_argument("--report", default=None)
     parser.add_argument("--sample", type=int, default=None, help="optional stratified sample of benchmark rows")
     parser.add_argument(
         "--append",
@@ -296,7 +293,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
+    config = yaml.safe_load(DEFAULT_CONFIG.read_text(encoding="utf-8"))
     folds = int(args.folds or config["cv"]["folds"])
     seeds = (
         [int(v) for v in args.seeds.split(",")]
@@ -368,7 +365,7 @@ def main() -> None:
                     )
 
     frame = pd.DataFrame(rows)
-    output_path = resolve(args.output or config["output"]["results_csv"])
+    output_path = RESULTS_DIR / "ieee_benchmark_runs.csv"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     if args.append and output_path.exists():
         existing = pd.read_csv(output_path)
@@ -447,7 +444,7 @@ def main() -> None:
     }
     summary_path = output_path.with_suffix(".summary.json")
     summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    report_path = resolve(args.report or config["output"]["report_md"])
+    report_path = DOCS_DIR / "ieee_benchmark_report.md"
     write_report(frame, summary, report_path)
     print(f"\nResults: {output_path}")
     print(f"Summary: {summary_path}")

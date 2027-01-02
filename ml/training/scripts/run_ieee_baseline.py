@@ -18,7 +18,6 @@ Run from the repository root:
 """
 from __future__ import annotations
 
-import argparse
 import json
 import time
 from datetime import UTC, datetime
@@ -499,12 +498,6 @@ def render_report(summary: dict) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", default=str(REPORT_PATH))
-    parser.add_argument("--metrics", default=str(METRICS_PATH))
-    parser.add_argument("--figures-dir", default=str(FIGURES))
-    args = parser.parse_args()
-
     df = load_ieee()
     t0 = time.perf_counter()
     (X_fit, y_fit), (X_cal, y_cal), (X_test, y_test) = temporal_feature_splits(df)
@@ -621,9 +614,9 @@ def main() -> None:
         },
     }
 
-    report_path = Path(args.report)
-    metrics_path = Path(args.metrics)
-    fig_dir = Path(args.figures_dir)
+    report_path = REPORT_PATH
+    metrics_path = METRICS_PATH
+    fig_dir = FIGURES
     report_path.parent.mkdir(parents=True, exist_ok=True)
     metrics_path.parent.mkdir(parents=True, exist_ok=True)
 
