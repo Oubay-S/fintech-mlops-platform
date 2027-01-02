@@ -284,7 +284,11 @@ jobs:
   docker-publish:
     name: Publish Docker Image (${{ matrix.service }})
     needs: [filter, docker-images]
+    # `always()` is required because on compose/Dockerfile-only main pushes the
+    # upstream backend-services job is skipped; without it the implicit
+    # success() check skips publishing even though docker-images succeeded.
     if: >-
+      always() &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
       needs.filter.result == 'success' &&
