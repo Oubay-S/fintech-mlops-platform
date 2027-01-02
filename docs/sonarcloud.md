@@ -5,7 +5,7 @@
 The CI workflow `.github/workflows/ci.yml` contains a blocking `SonarCloud Analysis & Quality Gate` job (required through `CI Quality Gate Status`):
 
 - analyzes the Java services (`services/`), Python ML pipeline/serving (`ml/`) and the React frontend (`frontend/`) using `sonar-project.properties`;
-- imports JaCoCo XML coverage produced by the Maven reactor (`backend-services`) via the `jacoco-coverage` workflow artifact;
+- imports JaCoCo XML coverage produced by the Maven reactor (`backend-services`) via the `jacoco-coverage` workflow artifact and Python coverage (`pytest-cov` XML) from the `ml-services` job via the `python-coverage` artifact;
 - runs `SonarSource/sonarqube-scan-action` and blocks the PR with `SonarSource/sonarqube-quality-gate-action` (`pollingTimeoutSec: 600`).
 
 The SonarCloud project already exists: organization `oubay-s`, project key `Oubay-S_fintech-mlops-platform` (`https://sonarcloud.io/project/overview?id=Oubay-S_fintech-mlops-platform`).
@@ -36,7 +36,11 @@ Never commit a token or print it in logs.
 - `report` writes `services/*/target/site/jacoco/jacoco.xml` during `verify`;
 - `check` enforces **≥ 70 % line coverage** on `com/fintech/*/service/**` and `com/fintech/*/domain/**` during `verify`.
 
-`backend-services` uploads the XML reports as the `jacoco-coverage` artifact; the Sonar job downloads it under `services/` and `sonar-project.properties` lists the 8 report paths. Run locally with:
+`backend-services` uploads the XML reports as the `jacoco-coverage` artifact; the Sonar job downloads it under `services/` and `sonar-project.properties` lists the 8 report paths.
+
+Python coverage is generated in `ml-services` with `pytest ml/ -q --cov=ml --cov-report=xml:python-coverage.xml` (`pytest-cov==6.0.0` installed CI-only), uploaded as the `python-coverage` artifact and imported through `sonar.python.coverage.reportPaths=python-coverage.xml`. One-off training/EDA CLI scripts and visualization export entrypoints are excluded from *coverage* only (`sonar.coverage.exclusions=ml/training/scripts/**,ml/training/eda/**,ml/visualization/export_*.py`); they are still analyzed for bugs/security. Coverage is enforced on the reusable libraries (`ml/ieee`, `ml/common`, `ml/serving`, `ml/pipeline`).
+
+Run locally with:
 
 ```bash
 docker run --rm -v "${PWD}:/workspace" -w /workspace \
