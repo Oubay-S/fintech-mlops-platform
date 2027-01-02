@@ -1,4 +1,4 @@
-﻿"""Temporary uncovered module used to prove the SonarCloud new-code coverage gate fails."""
+"""Temporary uncovered module used to prove the SonarCloud new-code coverage gate fails."""
 
 
 def uncovered_gate_proof(value: int) -> int:
