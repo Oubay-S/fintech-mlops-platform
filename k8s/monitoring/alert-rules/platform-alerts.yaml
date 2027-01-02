@@ -97,20 +97,47 @@ spec:
 
         - alert: HighMLUncertainty
           expr: |
-            sum(rate(fintech_decisions_total{reason="MODEL_UNCERTAIN"}[5m]))
+            sum(rate(fintech_decisions_total{reason="MODEL_UNCERTAIN",model_family!="IEEE_CIS"}[5m]))
             /
-            clamp_min(sum(rate(fintech_decisions_total{scored="true"}[5m])), 1e-9)
+            clamp_min(sum(rate(fintech_decisions_total{scored="true",model_family!="IEEE_CIS"}[5m])), 1e-9)
             > 0.25
           for: 2m
           labels:
             severity: warning
             category: ml-uncertainty
+            model_family: PAYSIM
           annotations:
-            summary: "ML uncertainty ratio exceeds 25% of scored decisions"
+            summary: "PaySim ML uncertainty ratio exceeds 25% of scored decisions"
             description: >-
-              The ratio of MODEL_UNCERTAIN decisions over all scored decisions has been
-              above 25% for 2 minutes (current value: {{ $value | humanizePercentage }}).
+              The ratio of PaySim MODEL_UNCERTAIN decisions over all PaySim scored decisions
+              has been above 25% for 2 minutes (current value: {{ $value | humanizePercentage }}).
+              Scoped with model_family!="IEEE_CIS" so legacy V2.3 series without the
+              model_family label keep firing on PaySim.
               See docs/conventions.md §6 and docs/mlops-serving-runbook.md.
+
+        - alert: HighMLUncertaintyIeeeCis
+          expr: |
+            (
+              sum(rate(fintech_decisions_total{reason="MODEL_UNCERTAIN",model_family="IEEE_CIS"}[5m]))
+              /
+              clamp_min(sum(rate(fintech_decisions_total{scored="true",model_family="IEEE_CIS"}[5m])), 1e-9)
+            ) > 0.30
+            and
+            sum(increase(fintech_decisions_total{scored="true",model_family="IEEE_CIS"}[5m])) >= 10
+          for: 5m
+          labels:
+            severity: warning
+            category: ml-uncertainty
+            model_family: IEEE_CIS
+          annotations:
+            summary: "IEEE-CIS ML uncertainty ratio exceeds 30% of scored decisions"
+            description: >-
+              The ratio of IEEE-CIS MODEL_UNCERTAIN decisions over all IEEE-CIS scored
+              decisions has been above 30% for 5 minutes with at least 10 scored decisions
+              (current value: {{ $value | humanizePercentage }}). V3.1 operational target is
+              review rate <= 10% for IEEE_CIS (vs <= 5% for PAYSIM); this alert flags a
+              severe drift above that budget. Check ieee-cis-serving health, stub mode and
+              the ieeeCisServing circuit breaker.
 
         # --- Bonus platform alerts ---
         - alert: ReviewQueueBacklogHigh
@@ -158,21 +185,35 @@ spec:
 
         - alert: MLServiceDegradedHigh
           expr: |
-            sum(rate(fintech_decisions_total{reason="SERVICE_DEGRADED"}[5m]))
+            sum by (model_family) (
+              label_replace(
+                rate(fintech_decisions_total{reason="SERVICE_DEGRADED"}[5m]),
+                "model_family", "PAYSIM", "model_family", "^$"
+              )
+            )
             /
-            clamp_min(sum(rate(fintech_decisions_total[5m])), 1e-9)
+            clamp_min(
+              sum by (model_family) (
+                label_replace(
+                  rate(fintech_decisions_total[5m]),
+                  "model_family", "PAYSIM", "model_family", "^$"
+                )
+              ),
+              1e-9
+            )
             > 0.05
           for: 5m
           labels:
             severity: warning
             category: ml-resilience
           annotations:
-            summary: "More than 5% of decisions fall back to SERVICE_DEGRADED"
+            summary: "More than 5% of {{ $labels.model_family }} decisions fall back to SERVICE_DEGRADED"
             description: >-
-              Risk-service has routed more than 5% of decisions through the degraded
-              R2 fallback (SERVICE_DEGRADED) for 5 minutes
+              Risk-service has routed more than 5% of {{ $labels.model_family }} decisions
+              through the degraded R2 fallback (SERVICE_DEGRADED) for 5 minutes
               (current rate: {{ $value | humanizePercentage }}). Check ML Serving
-              timeouts, bulkhead saturation and circuit breaker state.
+              timeouts, bulkhead saturation and the circuit breaker for that model family
+              (legacy V2.3 series without model_family are reported as PAYSIM).
 
         - alert: OutboxPendingBacklog
           expr: |

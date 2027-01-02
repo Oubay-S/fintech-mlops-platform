@@ -49,4 +49,13 @@ data:
   MODEL_ALIAS: "production"
   VIZ_DATA_DIR: "/app/ml/visualization/data"
   VIZ_MAX_POINTS: "5000"
+  # V3.1 additive configuration (E-Commerce Checkout & IEEE-CIS); safe defaults
+  # before Backend V3.1 delivery (IEEE-CIS stays in deterministic stub mode).
+  APP_WALLET_INITIAL_BALANCE_MERCHANT: "0.00"
+  APP_ECOM_HOSTED_GATEWAY_BASE_URL: "http://fintech.local"
+  APP_ECOM_ALLOWED_RETURN_ORIGINS: "http://shop.fintech.local"
+  APP_ECOM_SESSION_TTL_SECONDS: "900"
+  APP_GATEWAY_ECOM_ALLOWED_ORIGINS: "http://shop.fintech.local"
+  APP_RISK_IEEE_CIS_MODE: "stub"
+  APP_RISK_IEEE_CIS_BASE_URL: "http://ieee-cis-serving:8001"
   LOG_LEVEL: "INFO"
