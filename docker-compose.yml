@@ -133,7 +133,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 400M
+          # MLflow 3.19 + 2 Gunicorn workers needs more than the old 400M/768Mi.
+          memory: 1280M
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/health')\" || exit 1"]
       interval: 15s
