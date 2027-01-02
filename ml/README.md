@@ -118,3 +118,30 @@ The notebook imports the same `ml.common` modules as the pipeline, so data loadi
 - The shared preprocessing module (`ml/common/preprocessing.py`) is the single implementation used by training and serving — keep it in sync.
 - Contract features are the six fields from `ml/training/docs/feature_list_v1.md` (v1.2); `isFlaggedFraud`, `step`, and account IDs are never features.
 - Feature work must be computable at decision time from the contract fields.
+
+---
+
+## Part 2 — IEEE-CIS / V3 E-Com Checkout (active, branch `feat/role4-ieee-v3`)
+
+This branch adds the separate IEEE-CIS e-commerce checkout model (`ECOM_PAYMENT`) for `APPLICATION_UPGRADE_PLAN_V3.md`; **PaySim (`ml/common/`, `fraud-detector`, `ml-serving :8000`) stays untouched**. The new package is `ml/ieee/` (contract v1.0 in `../IEEE_FEATURE_CONTRACT_V1.md` at the project root; plan in `../IEEE_V3_ML_PLAN.md`).
+
+- Data: raw IEEE-CIS CSVs live outside the repo (`../ieee-fraud-detection/` by default; override with `IEEE_RAW_DIR`). Parquet caches are git-ignored under `ml/data/ieee/` (`IEEE_CACHE_DIR` override).
+- Modules: `ml/ieee/schema.py` (contract/derived/forbidden features, mappings), `ml/ieee/preprocessing.py` (raw→contract mapping, strict point-in-time `card1` history, temporal/entity-disjoint splits, deterministic preprocessor), `ml/ieee/artifact_contract.py` (`IeeeUncertaintyConfig`, model family `IEEE_CIS`, prediction sets), `ml/ieee/data.py` (cache/loader).
+- P1/P2 artifacts: `ml/training/docs/ieee_eda_report.md`, `ml/training/results/ieee_eda_summary.json`, `ml/training/docs/figures/ieee_*.png`, and tests `ml/training/tests/test_ieee_*.py`.
+
+Commands (from repo root, using `ml/.venv`):
+
+```bash
+# build git-ignored IEEE Parquet caches
+python -m ml.training.scripts.build_ieee_cache
+
+# regenerate IEEE EDA report + summary + figures
+python -m ml.training.scripts.run_ieee_eda
+
+# IEEE tests + full ML suite
+pytest ml/training/tests/test_ieee_*.py -q
+pytest ml/ -q
+```
+
+V3 contract summary: 15 contract features + 3 row-wise derived features (18 model inputs); `event_time` (`transfer.created_at`) is consumed for `hour_of_day`; six base `buyerHistory` aggregates come from `risk.decisions`; frequency encoding of email domain/region fits inside the preprocessor on the fit split. Masked Vesta columns and wallet balances are forbidden; no R5 for e-commerce (E1–E5; target E4 ≤10%).
+
