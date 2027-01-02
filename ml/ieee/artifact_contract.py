@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -123,6 +123,8 @@ class IeeeUncertaintyConfig:
             )
         if self.model_family != IEEE_MODEL_FAMILY:
             raise ValueError(f"model_family must be {IEEE_MODEL_FAMILY}: {self.model_family}")
+        if not self.transformed_feature_names:
+            raise ValueError("transformed_feature_names must be non-empty")
         if not 0.0 < self.review_budget < 1.0:
             raise ValueError(f"review_budget must be in (0, 1): {self.review_budget}")
         if not 0.0 <= self.reject_budget < self.review_budget:
@@ -139,59 +141,63 @@ class IeeeUncertaintyConfig:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "IeeeUncertaintyConfig":
+        """Strictly parse a config; missing or unknown keys fail immediately.
+
+        No defaults are filled: Role 5's serving/pipeline loader must reject a
+        truncated or drifted artifact rather than silently inventing thresholds.
+        """
         if not isinstance(data, dict):
             raise TypeError("IEEE uncertainty config must be a JSON object")
+        required = {f.name for f in fields(cls)}
+        missing = sorted(required - set(data))
+        if missing:
+            raise ValueError(
+                f"Missing required IEEE uncertainty config key(s): {missing}"
+            )
+        extra = sorted(set(data) - required)
+        if extra:
+            raise ValueError(
+                f"Unknown IEEE uncertainty config key(s): {extra}"
+            )
 
         def _metric(value: Any) -> Any:
             if value is None or isinstance(value, (bool, int, float)):
                 return value
             return float(value)
 
+        metrics_summary = data["metrics_summary"]
+        if not isinstance(metrics_summary, dict):
+            raise TypeError("metrics_summary must be a JSON object")
         config = cls(
-            method=str(data.get("method", "mondrian_conformal")),
-            confidence_level=float(data.get("confidence_level", 0.95)),
-            target_review_rate=float(
-                data.get("target_review_rate", IEEE_TARGET_REVIEW_RATE)
-            ),
-            q_hat_fraud=float(data.get("q_hat_fraud", 0.60)),
-            q_hat_legit=float(data.get("q_hat_legit", 0.85)),
+            method=str(data["method"]),
+            confidence_level=float(data["confidence_level"]),
+            target_review_rate=float(data["target_review_rate"]),
+            q_hat_fraud=float(data["q_hat_fraud"]),
+            q_hat_legit=float(data["q_hat_legit"]),
             high_uncertainty_score_threshold=float(
-                data.get("high_uncertainty_score_threshold", 0.50)
+                data["high_uncertainty_score_threshold"]
             ),
-            algorithm=str(data.get("algorithm", "UnknownClassifier")),
-            trained_at=str(data.get("trained_at", _utc_now())),
-            feature_names=list(data.get("feature_names", FEATURE_COLUMNS)),
-            transformed_feature_names=list(
-                data.get("transformed_feature_names", [])
-            ),
-            contract_features=list(data.get("contract_features", CONTRACT_FEATURES)),
-            derived_features=list(data.get("derived_features", DERIVED_FEATURES)),
+            algorithm=str(data["algorithm"]),
+            trained_at=str(data["trained_at"]),
+            feature_names=list(data["feature_names"]),
+            transformed_feature_names=list(data["transformed_feature_names"]),
+            contract_features=list(data["contract_features"]),
+            derived_features=list(data["derived_features"]),
             metrics_summary={
                 str(key): _metric(value)
-                for key, value in data.get("metrics_summary", {}).items()
+                for key, value in metrics_summary.items()
             },
-            schema_version=str(
-                data.get("schema_version", IEEE_ARTIFACT_SCHEMA_VERSION)
-            ),
-            model_name=str(data.get("model_name", IEEE_MODEL_NAME)),
-            model_family=str(data.get("model_family", IEEE_MODEL_FAMILY)),
-            dataset_version=str(
-                data.get("dataset_version", IEEE_DATASET_VERSION)
-            ),
-            feature_list_version=str(
-                data.get("feature_list_version", IEEE_FEATURE_LIST_VERSION)
-            ),
-            eval_population=str(
-                data.get(
-                    "eval_population",
-                    "IEEE-CIS train, chronological fit/calibration/test split (V3 proxy)",
-                )
-            ),
-            calibration_rows=int(data.get("calibration_rows", 0)),
-            calibration_frauds=int(data.get("calibration_frauds", 0)),
-            calibration_method=str(data.get("calibration_method", "platt")),
-            review_budget=float(data.get("review_budget", 0.10)),
-            reject_budget=float(data.get("reject_budget", 0.005)),
+            schema_version=str(data["schema_version"]),
+            model_name=str(data["model_name"]),
+            model_family=str(data["model_family"]),
+            dataset_version=str(data["dataset_version"]),
+            feature_list_version=str(data["feature_list_version"]),
+            eval_population=str(data["eval_population"]),
+            calibration_rows=int(data["calibration_rows"]),
+            calibration_frauds=int(data["calibration_frauds"]),
+            calibration_method=str(data["calibration_method"]),
+            review_budget=float(data["review_budget"]),
+            reject_budget=float(data["reject_budget"]),
         )
         config.validate()
         return config

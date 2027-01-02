@@ -20,7 +20,7 @@ from ml.ieee.schema import CONTRACT_FEATURES, DERIVED_FEATURES, FEATURE_COLUMNS
 
 
 def test_default_config_is_valid_and_uses_ieee_identity() -> None:
-    config = IeeeUncertaintyConfig()
+    config = IeeeUncertaintyConfig(transformed_feature_names=["amount_scaled"])
     config.validate()
     assert config.model_name == IEEE_MODEL_NAME == "ieee-cis-fraud-detector"
     assert config.model_family == IEEE_MODEL_FAMILY == "IEEE_CIS"
@@ -82,3 +82,15 @@ def test_invalid_config_rejected() -> None:
         IeeeUncertaintyConfig(target_review_rate=0.0).validate()
     with pytest.raises(ValueError, match="Unsupported uncertainty method"):
         IeeeUncertaintyConfig(method="magic").validate()
+
+
+def test_from_dict_strict_missing_or_extra_key_rejected() -> None:
+    base = IeeeUncertaintyConfig(transformed_feature_names=["amount_scaled"]).to_dict()
+    missing = dict(base)
+    missing.pop("q_hat_legit")
+    with pytest.raises(ValueError, match="Missing required"):
+        IeeeUncertaintyConfig.from_dict(missing)
+    extra = dict(base)
+    extra["mystery_field"] = 1
+    with pytest.raises(ValueError, match="Unknown"):
+        IeeeUncertaintyConfig.from_dict(extra)

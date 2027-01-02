@@ -48,7 +48,7 @@ def test_package_manifest_hashes_config_and_lists_files() -> None:
 def test_parity_cases_cover_required_outcomes_and_shapes() -> None:
     payload = json.loads((PACKAGE / "parity_cases.json").read_text())
     cases = payload["cases"]
-    assert len(cases) == 8
+    assert len(cases) == 9
     names = {c["name"] for c in cases}
     assert {
         "approve_cold_start_us",
@@ -59,6 +59,7 @@ def test_parity_cases_cover_required_outcomes_and_shapes() -> None:
         "synthetic_all_optional_nulls",
         "synthetic_unknown_domain_region",
         "synthetic_high_history_anomaly",
+        "synthetic_apparel_S",
     } <= names
     sets = [tuple(c["expected"]["prediction_set"]) for c in cases]
     assert ("legit",) in sets

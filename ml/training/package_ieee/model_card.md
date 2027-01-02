@@ -1,6 +1,6 @@
 # Model Card — `ieee-cis-fraud-detector` (IEEE-CIS V3 E-Commerce Checkout)
 
-**Generated:** 2027-01-02T17:52:16.131786+00:00 · **Owner:** ML Training (Role 4) · **Model family:** `IEEE_CIS`
+**Generated:** 2027-01-02T18:00:13.160521+00:00 · **Owner:** ML Training (Role 4) · **Model family:** `IEEE_CIS`
 **Algorithm:** XGBClassifier + Platt probability calibration
 **Contract:** feature list `ieee-v1` · **Dataset:** `ieee_cis_v1`
 **Uncertainty method:** `budget_constrained` · nominal confidence `0.90` · review budget ≤ 10.0% · reject budget ≤ 0.5%

@@ -393,7 +393,7 @@ def main() -> None:
     # 3. Feature list copy.
     shutil.copyfile(resolve(args.feature_list), output_dir / "feature_list_v1_ieee.md")
 
-    # 4. Parity cases (8 cases: approve/review/reject, cold start, non-US, nulls, unknown, anomaly).
+    # 4. Parity cases (9 cases: approve/review/reject, cold start, non-US, nulls, unknown, anomaly, product S coverage).
     t_low, t_high = 1.0 - config.q_hat_fraud, config.q_hat_legit
     base_idx = np.arange(len(X_test))
     probs = cal_test
@@ -519,6 +519,29 @@ def main() -> None:
                     "days_since_prev_tx": 1.2,
                     "mean_amount": 45.0,
                     "has_history": True,
+                },
+            },
+        ),
+        (
+            "synthetic_apparel_S",
+            {
+                "amount": 199.99,
+                "product_code": "S",
+                "billing_email_domain": "icloud.com",
+                "billing_country": "US",
+                "device_type": "mobile",
+                "event_time": "2027-01-02T18:00:00Z",
+                "card_network": "mastercard",
+                "card_type": "debit",
+                "billing_region": "325",
+                "device_info": "iOS",
+                "buyer_history": {
+                    "tx_count": 0,
+                    "tx_count_24h": 0,
+                    "tx_count_7d": 0,
+                    "days_since_prev_tx": None,
+                    "mean_amount": None,
+                    "has_history": False,
                 },
             },
         ),

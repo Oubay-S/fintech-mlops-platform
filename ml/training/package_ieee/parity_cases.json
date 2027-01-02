@@ -3,7 +3,7 @@
   "model": "ieee-cis-fraud-detector",
   "model_family": "IEEE_CIS",
   "package_version": "1.0.0",
-  "generated_at": "2027-01-02T17:52:16.131786+00:00",
+  "generated_at": "2027-01-02T18:00:13.160521+00:00",
   "policy": {
     "method": "budget_constrained",
     "t_low": 0.07900110482023648,
@@ -286,6 +286,42 @@
         ],
         "action": "HUMAN_REVIEW",
         "uncertainty_score": 0.963096
+      }
+    },
+    {
+      "name": "synthetic_apparel_S",
+      "request": {
+        "schema_version": "1.0",
+        "request_id": "550e8400-e29b-41d4-a716-446655440009",
+        "features": {
+          "amount": 199.99,
+          "product_code": "S",
+          "billing_email_domain": "icloud.com",
+          "billing_country": "US",
+          "device_type": "mobile",
+          "event_time": "2027-01-02T18:00:00Z",
+          "card_network": "mastercard",
+          "card_type": "debit",
+          "billing_region": "325",
+          "device_info": "iOS",
+          "buyer_history": {
+            "tx_count": 0,
+            "tx_count_24h": 0,
+            "tx_count_7d": 0,
+            "days_since_prev_tx": null,
+            "mean_amount": null,
+            "has_history": false
+          }
+        }
+      },
+      "expected": {
+        "fraud_probability": 0.119564,
+        "prediction_set": [
+          "legit",
+          "fraud"
+        ],
+        "action": "HUMAN_REVIEW",
+        "uncertainty_score": 0.528106
       }
     }
   ]

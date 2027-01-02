@@ -1,5 +1,5 @@
 {
-  "generated_at": "2027-01-02T17:52:16.131786+00:00",
+  "generated_at": "2027-01-02T18:00:13.160521+00:00",
   "model_name": "ieee-cis-fraud-detector",
   "model_family": "IEEE_CIS",
   "package_version": "1.0.0",
@@ -144,6 +144,6 @@
       "frauds": 4064
     }
   },
-  "fit_seconds": 5.480064368006424,
+  "fit_seconds": 4.393069598001603,
   "eval_population": "IEEE-CIS temporal test (final 20%; V3 proxy)"
 }

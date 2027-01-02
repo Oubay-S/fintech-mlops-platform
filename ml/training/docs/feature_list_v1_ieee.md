@@ -13,7 +13,7 @@
 2. **Point-in-time only.** Every history feature uses events strictly before the current payment. The current row/label is never an input.
 3. **No blockers before the decision.** The contract uses only data known when the buyer clicks **Pay**; no post-capture outcome, no chargeback, no analyst decision.
 4. **One implementation.** Training and serving share `ml/ieee/preprocessing.py` (to be implemented); parity tests guard skew. Java supplies only the six **base** history aggregates; all derived feature math lives in the shared ML module.
-5. **Null means absent.** Missing optional fields are sent as `null`, never invented strings/values. Unknown categories fall back to an explicit `unknown/other` policy in the shared encoder. Nulls never cause HTTP 422.
+5. **Null means absent.** Missing optional fields are sent as `null`, never invented strings/values. Unknown categories fall back to the fitted encoder policy (e.g. email-domain frequency 0.0). Nulls/missing optional fields never cause HTTP 422; invalid/missing mandatory fields (`amount`, `product_code`, `event_time`, `request_id`, `schema_version`) do.
 6. **No real card data.** Optional card-like fields are simulated demo metadata only (network/type, never a PAN/CVV/expiry).
 7. **Privacy.** Only the email **domain** is sent, never the full address.
 
@@ -25,10 +25,10 @@
 |---|---|---|---|---|---|
 | `amount` | float > 0 | **Required** | `amount` (server-recomputed order total) | `TransactionAmt` | No wallet balances; no R5 ratio. |
 | `product_code` | enum `W,C,R,H,S` | **Required** | `itemsSummary[].productCode` — **single source of truth** | `ProductCD` | Server validates `{W,C,R,H,S}` or derives from allowed category map. Mixed cart: largest `unitPrice × quantity`, tie → alphabetical `productCode` ascending. No duplicate `checkoutContext.productCode`. |
-| `billing_email_domain` | string \| null | **Required** (null allowed) | `checkoutContext.billingEmailDomain` | `P_emaildomain` | Domain only, lowercased, leading `@` stripped. |
+| `billing_email_domain` | string \| null | **Optional (nullable)** | `checkoutContext.billingEmailDomain` | `P_emaildomain` | Domain only, lowercased, leading `@` stripped. Missing/null never 422; unknown domain is frequency-encoded as 0.0 by the fitted preprocessor. |
 | `billing_country` | ISO-2 string \| null | Optional (approved nullable) | `checkoutContext.billingCountry` | `addr2` | Backend sends ISO only. ML maps confirmed ISO→Vesta code; `US→87` only if EDA confirms; unmapped non-US (e.g. `MA`) → `MISSING`/null for v1 (not `OTHER`, which is a rare high-risk bucket). EDA publishes exact mapping and non-US behavior. Never 422. |
 | `device_type` | enum `desktop`, `mobile` \| null | Optional (approved) | `checkoutContext.deviceType` | `DeviceType` | Normalize lower-case; null if absent. |
-| `event_time` | ISO-8601 timestamp (UTC) | **Required** | **`transfer.created_at`** (immutable, captured once in `Tx1`) | `TransactionDT` | `clientTimestamp` remains audit-only, so reconciler retries across midnight are deterministic. Used for `hour_of_day`. |
+| `event_time` | timezone-aware ISO-8601 timestamp (UTC) | **Required** | **`transfer.created_at`** (immutable, captured once in `Tx1`) | `TransactionDT` | Serving validates timezone-aware UTC (`Z`/offset); missing/naive/invalid → 422. `clientTimestamp` remains audit-only, so reconciler retries across midnight are deterministic. Used for `hour_of_day`. |
 | `card_network` | enum `visa`, `mastercard`, `american express`, `discover` \| null | Optional (approved) | `checkoutContext.cardNetwork` (simulated selector) | `card4` | No real card data. Absent → null. |
 | `card_type` | enum `debit`, `credit`, `charge card`, `debit or credit` \| null | Optional (approved) | `checkoutContext.cardType` (simulated selector) | `card6` | Same as above. |
 | `billing_region` | string \| null | Optional (approved, nullable) | `checkoutContext.billingRegion` (clean selector/optional input) | `addr1` | Mapping to Vesta `addr1` finalized in EDA; unmapped → missing/null in v1. No free-text guarantee. |
@@ -220,7 +220,8 @@ Reuse the nested PaySim-compatible response shape (Role 1 approved; no second DT
 ```
 
 - `risk-service` applies V3 **E1–E5**: `{fraud}` → `REJECTED` (`MODEL_HIGH_RISK`); `null`/`{legit, fraud}`/`[]` → `PENDING_REVIEW` (`MODEL_UNCERTAIN`, or `SERVICE_DEGRADED` for transport/5xx/timeout/invalid response); `{legit}` → `APPROVED`. **No R5/`BALANCE_RATIO_HIGH`**.
-- `explanations`: optional top-k signed XGBoost native contributions (`pred_contribs`), analyst-only; customer/shop never see scores/probability/model name/reason code.
+- `action` derivé uniquement du `prediction_set` (E3/E4/E5) : `suggested_action` (`{fraud}`→BLOCK, `{legit}`→ALLOW, sinon HUMAN_REVIEW). Le champ `high_uncertainty_score_threshold` de PaySim n'est **pas** utilisé pour l'action IEEE ; `uncertainty.score` reste une entropie informative.
+- `explanations`: optional top-k signed XGBoost native contributions (`pred_contribs`), calculated only when `?explain=true` (analyst-only); customer/shop never see scores/probability/model name/reason code.
 - `subject_type = transfer_type = 'ECOM_PAYMENT'`; `model_family = 'IEEE_CIS'`.
 - `model-info`/`viz` keep the PaySim payload shape; Role 5 exposes them on the IEEE service; Role 1's `/risk/model-info` and `/risk/viz/{method}` accept `modelFamily=PAYSIM|IEEE_CIS` (default `PAYSIM`). For IEEE viz, use **`product_code`** (`W/C/R/H/S`) for the `type`/color field (Role 1 suggestion); Role 5/Frontend to confirm.
 

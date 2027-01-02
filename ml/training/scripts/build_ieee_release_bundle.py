@@ -150,7 +150,7 @@ real chargeback labels**.
 | `uncertainty_config.json` | `budget_constrained` thresholds (`q_hat_legit`, `q_hat_fraud`), feature contract, metrics |
 | `model_card.md` | Intended use, metrics, decision rule, limitations |
 | `metrics_summary.json` | Machine-readable metrics/config/splits |
-| `parity_cases.json` | 8 expected request/response cases |
+| `parity_cases.json` | 9 expected request/response cases |
 | `statistical_validation.json` | P4 Friedman/Wilcoxon-Holm findings |
 | `conformal_metrics.json` | P5 calibration/sweep/E1–E5 evidence |
 | `robustness_metrics.json` | P5 temporal + entity-disjoint evidence |
@@ -211,7 +211,7 @@ First public model bundle for the V3 `ECOM_PAYMENT` e-commerce checkout flow
   E5 approve 90.64%; frauds caught 43.7%, missed 56.3%
 - **V3 policy:** E3 `{fraud}` reject, E4 ambiguous review, E5 `{legit}` approve;
   **no R5 near-drain rule**. PaySim R1–R6 untouched.
-- **Parity:** 8/8 golden cases verified locally (`predict_example.py`).
+- **Parity:** 9/9 golden cases verified locally (`predict_example.py`).
 
 ## Why the budget-constrained method
 
@@ -240,7 +240,7 @@ pip install -r requirements-inference.txt
 python predict_example.py
 ```
 
-Expected: all 8 parity cases pass.
+Expected: all 9 parity cases pass.
 
 ## Provenance
 

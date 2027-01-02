@@ -1,0 +1,50 @@
+# Proposed IEEE-CIS Quality Gate thresholds — Role 4 benchmark-justified values.
+# Role 5 should copy/adapt into ml/pipeline/gate_thresholds_ieee.yaml.
+#
+# The package champion metrics are on the untouched final 20% temporal test:
+#   roc_auc=0.7891, pr_auc=0.1725, f1@0.5=0.0952, recall@0.5=0.0544,
+#   brier=0.0311, ece=0.0046, expected_review_rate=0.0890, p95=5.0ms.
+# P4 random-CV means (5 folds x 3 seeds) are higher (XGB PR 0.3965, ROC 0.8687)
+# and statistical validation passes (min Friedman 2.9e-12, min Holm 6.1e-4).
+# These are honest regression floors for the temporal package metrics, not a
+# reason to lower PaySim thresholds (PaySim stays untouched).
+
+schema_version: "1.0"
+model_name: "ieee-cis-fraud-detector"
+experiment_name: "ieee-cis-fraud-benchmark"
+
+performance_metrics:
+  min_pr_auc: 0.15
+  min_roc_auc: 0.75
+  min_f1: 0.08
+  min_recall: 0.05
+  max_brier_score: 0.05
+
+operational_budgets:
+  max_expected_review_rate: 0.10      # E4 review budget (no R5)
+  max_inference_p95_ms: 300.0
+
+conformal_validation:
+  # IEEE uses method=budget_constrained (not high-confidence Mondrian coverage):
+  # coverage legit 0.9971 / fraud 0.4373; do not enforce 1-alpha coverage.
+  require_empirical_coverage: false
+  finite_sample_tolerance: 0.005
+
+statistical_validation:
+  required: true
+  artifact_name: "statistical_validation.json"
+  max_friedman_p_value: 0.05
+  require_wilcoxon_holm_superiority: true
+  max_wilcoxon_holm_p_value: 0.05
+
+promotion_policy:
+  forbidden_production_data_sources:
+    - "synthetic"
+  required_run_tags:
+    - "algorithm"
+    - "dataset_version"
+    - "git_sha"
+    - "seed"
+    - "data_source"
+    - "uncertainty_config_sha256"
+    - "model_family"
