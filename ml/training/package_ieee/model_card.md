@@ -1,9 +1,10 @@
 # Model Card — `ieee-cis-fraud-detector` (IEEE-CIS V3 E-Commerce Checkout)
 
-**Generated:** 2027-01-02T18:00:13.160521+00:00 · **Owner:** ML Training (Role 4) · **Model family:** `IEEE_CIS`
+**Generated:** 2027-01-02T18:22:29.266736+00:00 · **Owner:** ML Training (Role 4) · **Model family:** `IEEE_CIS`
 **Algorithm:** XGBClassifier + Platt probability calibration
 **Contract:** feature list `ieee-v1` · **Dataset:** `ieee_cis_v1`
-**Uncertainty method:** `budget_constrained` · nominal confidence `0.90` · review budget ≤ 10.0% · reject budget ≤ 0.5%
+**Uncertainty method:** `budget_constrained` · `confidence_level`: `null (budget-constrained risk band; NOT a formal conformal coverage guarantee)` · review budget ≤ 10.0% · reject budget ≤ 0.5%
+**Band thresholds:** `approve_max_p = 0.0790`, `reject_min_p = 0.5094`
 
 ## Intended use
 
@@ -42,25 +43,32 @@ E3 `{fraud}` → reject; E4 uncertain/ambiguous → review; E5 `{legit}` → app
 | Frauds caught (E3+E4) | 43.73% |
 | Frauds missed (E5 auto-approve) | 56.27% |
 | Coverage — legit / fraud | 99.71% / 43.73% |
-| Inference p95 (base pipeline) | 5.0 ms |
+| Inference p95 (base pipeline) | 7.3 ms |
 
 ## Decision rule (`budget_constrained`)
 
-- E5 approve if calibrated `p ≤ t_low = 0.0790`
+- E5 approve if calibrated `p ≤ t_low = 0.0790` (`approve_max_p`)
 - E4 review if `t_low < p < t_high = 0.5094` → prediction set `{legit, fraud}`
-- E3 reject if `p ≥ t_high` → prediction set `{fraud}`
+- E3 reject if `p ≥ t_high` → prediction set `{fraud}` (`reject_min_p`)
 - Equivalent config fields: `q_hat_legit = 0.509398`, `q_hat_fraud = 0.920999`.
 - **This is a budget-constrained risk band, NOT a standard high-confidence conformal coverage guarantee.**
   Standard Mondrian at 0.99 would send 88.94% of checkouts to review (and reject 1,100 legit rows);
-  at 0.70 review is 5.16% but 27,830 legit rows are rejected. P5 decision document sent to Backend/Product;
-  with no response, Role 4 adopts the recommended option 1 (budget band) for this demo/prototype package
-  with explicit limitations. Option 3 (improve servable features/model) is the recommendation before real deployment.
+  at 0.70 review is 5.16% but 27,830 legit rows are rejected. Backend/Product approved **option 1**
+  (conditional on honest labeling): method `budget_constrained`, `confidence_level=null`, thresholds
+  `p≤0.0790` approve / `0.0790<p<0.5094` review / `p≥0.5094` reject. Role 4 adopted the acceptable
+  fallback for `billing_country`: keep the frozen artifact, document the `country:MISSING` review
+  rate (see below), and use **US as the default/reference country** in standard checkout demo
+  scenarios (non-US/unset remains selectable for the review-flow demo). Option 3 (richer servable
+  velocity/card/device signals + app-specific calibration) is the required path before real-money use.
 
 ## Required slices (temporal test, budget policy)
 
 - Cold start (`hasHistory=0`): 823 rows / 38 frauds; E4 6.80%, caught 16/38.
 - Country `US`: 105,741 rows / 2,414 frauds; E4 4.87%, caught 516/2,414.
 - Country `MISSING` (where unmatched non-US/MA maps): 11,945 rows / 1,613 frauds; E4 **44.10%**, caught 1,241/1,613.
+  **Demo note:** keep `US` as the default/reference country in standard checkout scenarios; use
+  non-US/unset deliberately to showcase analyst review. No backend/API change; app still sends
+  `billingCountry` for analyst evidence only.
 - Country `OTHER`: 422 rows / 37 frauds; E4 23.22%.
 - Entity-disjoint robustness: PR-AUC 0.1790; budget E4 9.17%, fraud caught 1,388/2,951 (47.0%).
 

@@ -77,7 +77,7 @@ def test_decision_mix_and_budget_thresholds() -> None:
         method="budget_constrained",
         q_hat_legit=band["q_hat_legit"],
         q_hat_fraud=band["q_hat_fraud"],
-        confidence_level=0.9,
+        confidence_level=None,
     )
     assert prediction_set(band["t_low"] * 0.5, cfg) == ["legit"]
     assert set(prediction_set((band["t_low"] + band["t_high"]) / 2, cfg)) == {

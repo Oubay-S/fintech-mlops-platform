@@ -1,12 +1,12 @@
 {
   "method": "budget_constrained",
-  "confidence_level": 0.9,
+  "confidence_level": null,
   "target_review_rate": 0.1,
   "q_hat_fraud": 0.9209988951797635,
   "q_hat_legit": 0.5093979229182515,
   "high_uncertainty_score_threshold": 0.5,
   "algorithm": "XGBClassifier",
-  "trained_at": "2027-01-02T16:44:28.106220+00:00",
+  "trained_at": "2027-01-02T18:22:19.851368+00:00",
   "feature_names": [
     "amount",
     "product_code",
@@ -109,9 +109,11 @@
     "frauds_missed_pct": 56.27460629921261,
     "coverage_legit": 0.997097611448213,
     "coverage_fraud": 0.437253937007874,
-    "inference_p95_ms": 4.997264251142041,
+    "inference_p95_ms": 7.300571101222886,
     "review_budget": 0.1,
-    "reject_budget": 0.005
+    "reject_budget": 0.005,
+    "approve_max_p": 0.07900110482023648,
+    "reject_min_p": 0.5093979229182515
   },
   "schema_version": "1.0",
   "model_name": "ieee-cis-fraud-detector",

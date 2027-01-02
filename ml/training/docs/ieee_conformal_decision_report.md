@@ -1,6 +1,6 @@
 # IEEE-CIS P5 Calibration, Conformal Sweep & E1–E5 Decision Report
 
-**Generated:** 2027-01-02T16:44:27.366354+00:00 · **Champion:** `v3_optional` / **XGBoost** (from P4) · **Role 4, Part 2**
+**Generated:** 2027-01-02T18:22:18.963244+00:00 · **Champion:** `v3_optional` / **XGBoost** (from P4) · **Role 4, Part 2**
 
 ## 1. Champion and protocol
 

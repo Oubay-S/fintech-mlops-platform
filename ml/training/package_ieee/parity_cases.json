@@ -3,7 +3,7 @@
   "model": "ieee-cis-fraud-detector",
   "model_family": "IEEE_CIS",
   "package_version": "1.0.0",
-  "generated_at": "2027-01-02T18:00:13.160521+00:00",
+  "generated_at": "2027-01-02T18:22:29.266736+00:00",
   "policy": {
     "method": "budget_constrained",
     "t_low": 0.07900110482023648,

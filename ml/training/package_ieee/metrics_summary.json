@@ -1,5 +1,5 @@
 {
-  "generated_at": "2027-01-02T18:00:13.160521+00:00",
+  "generated_at": "2027-01-02T18:22:29.266736+00:00",
   "model_name": "ieee-cis-fraud-detector",
   "model_family": "IEEE_CIS",
   "package_version": "1.0.0",
@@ -8,7 +8,7 @@
   "dataset_version": "ieee_cis_v1",
   "settings": {
     "method": "budget_constrained",
-    "confidence_level": 0.9,
+    "confidence_level": null,
     "target_review_rate": 0.1,
     "review_budget": 0.1,
     "reject_budget": 0.005,
@@ -34,9 +34,11 @@
     "frauds_missed_pct": 56.27460629921261,
     "coverage_legit": 0.997097611448213,
     "coverage_fraud": 0.437253937007874,
-    "inference_p95_ms": 4.997264251142041,
+    "inference_p95_ms": 7.300571101222886,
     "review_budget": 0.1,
-    "reject_budget": 0.005
+    "reject_budget": 0.005,
+    "approve_max_p": 0.07900110482023648,
+    "reject_min_p": 0.5093979229182515
   },
   "features": {
     "feature_names": [
@@ -144,6 +146,6 @@
       "frauds": 4064
     }
   },
-  "fit_seconds": 4.393069598001603,
+  "fit_seconds": 3.918753543999628,
   "eval_population": "IEEE-CIS temporal test (final 20%; V3 proxy)"
 }

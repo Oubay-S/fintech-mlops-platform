@@ -1,5 +1,5 @@
 {
-  "generated_at": "2027-01-02T16:44:27.366354+00:00",
+  "generated_at": "2027-01-02T18:22:18.963244+00:00",
   "dataset": "ieee-cis",
   "champion": {
     "feature_set": "v3_optional",
@@ -15,7 +15,7 @@
       "eval_metric": "aucpr",
       "n_jobs": -1
     },
-    "fit_seconds": 4.147409787001379,
+    "fit_seconds": 5.4713486690016,
     "n_features": 18,
     "transformed_features": [
       "amount",
@@ -130,7 +130,7 @@
       "brier": 0.031101448529021847,
       "ece": 0.004602269140177859
     },
-    "inference_p95_ms": 4.997264251142041
+    "inference_p95_ms": 7.300571101222886
   },
   "conformal_sweep": [
     {

@@ -1,12 +1,12 @@
 {
-  "generated_at": "2027-01-02T18:00:13.160521+00:00",
+  "generated_at": "2027-01-02T18:22:29.266736+00:00",
   "model_name": "ieee-cis-fraud-detector",
   "model_family": "IEEE_CIS",
   "package_version": "1.0.0",
   "model_path": "ml/data/processed/ieee/final_ieee_contract_model.joblib",
-  "model_sha256": "863ae84348bebfeb88acea0d6e0c43fff36ffe7915bdd83f7b87f751d0766401",
-  "uncertainty_config_sha256": "286f1e46f6598a36594bd65d559ce8ed964a41f4484e766416ff4b9af0f880ef",
-  "parity_cases_sha256": "d6671b79e88ca41b4e503dc31698fb6bdec464ce3e6884285e9d6c32ed7825f6",
+  "model_sha256": "1322cc2da34f78335b17f6ee42b25c864a763ec5777ef281de73d94f52b5e7e2",
+  "uncertainty_config_sha256": "f4960fac279c697c9c0bad88521e1e517aadda4ba2bac3eded19604e898d27d6",
+  "parity_cases_sha256": "863f9332ba85566e685d23b756efe3c21a9e2b5d193f28df31313bcff3d454f3",
   "files": [
     "uncertainty_config.json",
     "metrics_summary.json",

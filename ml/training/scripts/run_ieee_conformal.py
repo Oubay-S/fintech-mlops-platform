@@ -570,10 +570,12 @@ def main() -> None:
         "inference_p95_ms": summary["test"]["inference_p95_ms"],
         "review_budget": float(REVIEW_BUDGET),
         "reject_budget": float(REJECT_BUDGET),
+        "approve_max_p": float(1.0 - budget["q_hat_fraud"]),
+        "reject_min_p": float(budget["q_hat_legit"]),
     }
     ieee_config = IeeeUncertaintyConfig(
         method="budget_constrained",
-        confidence_level=0.90,
+        confidence_level=None,
         target_review_rate=float(REVIEW_BUDGET),
         q_hat_fraud=float(budget["q_hat_fraud"]),
         q_hat_legit=float(budget["q_hat_legit"]),

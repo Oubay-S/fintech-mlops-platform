@@ -27,14 +27,14 @@
 
 - Zip root folder: `ieee-cis-fraud-detector-v1.0.0/`
 - Model inside zip: **`ieee-cis-fraud-detector-v1.0.0/model/final_ieee_contract_model.joblib`**
-  - Model SHA-256: `863ae84348bebfeb88acea0d6e0c43fff36ffe7915bdd83f7b87f751d0766401`
+  - Model SHA-256: `1322cc2da34f78335b17f6ee42b25c864a763ec5777ef281de73d94f52b5e7e2`
   - `fetch_model --model-family ieee` should extract it to **`ml/data/processed/ieee/final_ieee_contract_model.joblib`** and validate against **`ml/training/package_ieee/uncertainty_config.json`** (correct path: `ml/training/package_ieee/uncertainty_config.json` — see config SHA below).
 - Config inside zip: `ieee-cis-fraud-detector-v1.0.0/uncertainty_config.json`
-  - SHA-256 (raw bytes): `286f1e46f6598a36594bd65d559ce8ed964a41f4484e766416ff4b9af0f880ef`
+  - SHA-256 (raw bytes): `f4960fac279c697c9c0bad88521e1e517aadda4ba2bac3eded19604e898d27d6`
 - `SHA256SUMS` inside zip root: lines `<sha256>  <relative path from bundle root>`, including `model/final_ieee_contract_model.joblib`, `uncertainty_config.json`, `parity_cases.json`, all package/code files.
 - External checksum file: `ieee-cis-fraud-detector-v1.0.0.zip.sha256` contains:
-  `a639ab3c91a9b87e2f8082646c200f3f5303880d83235658ea24cc2eb7cce68a  ieee-cis-fraud-detector-v1.0.0.zip`
-- Zip size: 474,848 bytes; contains 23 files (model, package docs/config, metric JSONs, `ml/ieee/` code, `predict_example.py`, requirements, README, `MANIFEST.json`, `SHA256SUMS`).
+  `3d537b0a08fe614710b2490a2a2d4fde60741519b804141e87df5b8940c3832f  ieee-cis-fraud-detector-v1.0.0.zip`
+- Zip size: 475,529 bytes; contains 23 files (model, package docs/config, metric JSONs, `ml/ieee/` code, `predict_example.py`, requirements, README, `MANIFEST.json`, `SHA256SUMS`).
 - `parity_cases.json`: **9 cases** (approve cold-start, approve history, review mid-risk, reject high-risk, non-US/missing country, all-optional-nulls, unknown domain/region, high-history anomaly, product S; covers W/C/R/H/S and all 3 outcomes).
 
 ### 2.2 Artifact dict inside `.joblib` — IMPORTANT for predictor/loader
@@ -114,6 +114,19 @@ promotion_policy:
 - **Explanations (`?explain=true`):** compute TreeSHAP only when requested, analyst-only. Use `preprocessor = pipeline.named_steps["preprocessor"]`, `Xt = preprocessor.transform(engineered_features)`, `booster = pipeline.named_steps["classifier"].get_booster()`, `contribs = booster.predict(xgboost.DMatrix(Xt), pred_contribs=True)[0][:-1]`; feature names = `config.transformed_feature_names` (42 names) or `preprocessor.get_feature_names_out()`; return top-k `{feature, contribution}`. Do not compute by default; no SHAP Python package needed.
 - **Package directory note:** `ml/training/package_ieee/` contains config/metrics/model card/parity/feature list/MANIFEST (no joblib, same pattern as PaySim). The joblib is git-ignored at `ml/data/processed/ieee/final_ieee_contract_model.joblib`; release zip contains it under `model/`. `fetch_model --model-family ieee` should write to that local path and compare against `ml/training/package_ieee/uncertainty_config.json`.
 - **P5 decision:** Backend/Product did not respond; Role 4 adopted recommended option 1 (`budget_constrained` risk band) with explicit limitations in model card/README. Option 3 (better servable features/model) recommended before production. Role 5 serving should not enforce standard conformal coverage.
+
+---
+
+## 2.6 Role 1 P5 decision alignment (2 Jan 2027)
+
+Role 1 approved **option 1** with conditions:
+- `method = "budget_constrained"`, **`confidence_level = null`** (now enforced by `IeeeUncertaintyConfig.validate()`; package config updated; SHA above);
+- model card/final report honestly document PR-AUC ~0.17, 43.7% caught / 56.3% missed, 99.71% legit coverage / 331 legit false rejects, and that this is **not** a finite-sample Mondrian guarantee;
+- **`billing_country` decision — acceptable fallback chosen:** keep current P5 artifact frozen (no refit); document `country:MISSING` E4 44.10% vs US 4.87%; use **US as default/reference country** in standard demo checkout scenarios; non-US/unset remains selectable for analyst-review demo; app still sends `billingCountry` for analyst evidence only (zero API/backend change);
+- Role 5 `/model-info` should expose `method`, `confidence_level=null`, `approve_max_p = 1 - q_hat_fraud = 0.0790`, `reject_min_p = q_hat_legit = 0.5094`; Frontend shows the budget-band badge instead of a confidence percentage;
+- alerts remain scoped per `model_family` (PaySim ≤5%, IEEE ≤10%); customer/shop privacy unchanged.
+
+Role 4 reply: `ml/training/docs/ROLE4_REPLY_ROLE1_P5_DECISION.md`.
 
 ---
 

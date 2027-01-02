@@ -94,3 +94,24 @@ def test_from_dict_strict_missing_or_extra_key_rejected() -> None:
     extra["mystery_field"] = 1
     with pytest.raises(ValueError, match="Unknown"):
         IeeeUncertaintyConfig.from_dict(extra)
+
+
+def test_budget_constrained_requires_null_confidence() -> None:
+    config = IeeeUncertaintyConfig(
+        method="budget_constrained",
+        confidence_level=None,
+        transformed_feature_names=["amount_scaled"],
+    )
+    config.validate()
+    with pytest.raises(ValueError, match="confidence_level must be null"):
+        IeeeUncertaintyConfig(
+            method="budget_constrained",
+            confidence_level=0.90,
+            transformed_feature_names=["amount_scaled"],
+        ).validate()
+    with pytest.raises(ValueError, match="confidence_level"):
+        IeeeUncertaintyConfig(
+            method="mondrian_conformal",
+            confidence_level=None,
+            transformed_feature_names=["amount_scaled"],
+        ).validate()

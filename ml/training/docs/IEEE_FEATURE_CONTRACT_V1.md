@@ -200,8 +200,8 @@ Reuse the nested PaySim-compatible response shape (Role 1 approved; no second DT
   "action": "ALLOW",
   "fraud_probability": 0.0412,
   "uncertainty": {
-    "method": "mondrian_conformal",
-    "confidence_level": 0.95,
+    "method": "budget_constrained",
+    "confidence_level": null,
     "prediction_set": ["legit"],
     "score": 0.034
   },
@@ -221,6 +221,7 @@ Reuse the nested PaySim-compatible response shape (Role 1 approved; no second DT
 
 - `risk-service` applies V3 **E1–E5**: `{fraud}` → `REJECTED` (`MODEL_HIGH_RISK`); `null`/`{legit, fraud}`/`[]` → `PENDING_REVIEW` (`MODEL_UNCERTAIN`, or `SERVICE_DEGRADED` for transport/5xx/timeout/invalid response); `{legit}` → `APPROVED`. **No R5/`BALANCE_RATIO_HIGH`**.
 - `action` derivé uniquement du `prediction_set` (E3/E4/E5) : `suggested_action` (`{fraud}`→BLOCK, `{legit}`→ALLOW, sinon HUMAN_REVIEW). Le champ `high_uncertainty_score_threshold` de PaySim n'est **pas** utilisé pour l'action IEEE ; `uncertainty.score` reste une entropie informative.
+- `budget_constrained` : `confidence_level` est **`null`** (ce n'est pas une garantie de couverture conformelle formelle) ; Role 5 expose `method`, `approve_max_p = 0.0790` (`1 - q_hat_fraud`) et `reject_min_p = 0.5094` (`q_hat_legit`) dans `/model-info`. Le frontend affiche un badge « Budget-constrained risk band (≤10% review target) — not a formal conformal coverage guarantee ».
 - `explanations`: optional top-k signed XGBoost native contributions (`pred_contribs`), calculated only when `?explain=true` (analyst-only); customer/shop never see scores/probability/model name/reason code.
 - `subject_type = transfer_type = 'ECOM_PAYMENT'`; `model_family = 'IEEE_CIS'`.
 - `model-info`/`viz` keep the PaySim payload shape; Role 5 exposes them on the IEEE service; Role 1's `/risk/model-info` and `/risk/viz/{method}` accept `modelFamily=PAYSIM|IEEE_CIS` (default `PAYSIM`). For IEEE viz, use **`product_code`** (`W/C/R/H/S`) for the `type`/color field (Role 1 suggestion); Role 5/Frontend to confirm.

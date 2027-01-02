@@ -51,7 +51,7 @@ class IeeeUncertaintyConfig:
     """
 
     method: str = "mondrian_conformal"
-    confidence_level: float = 0.95
+    confidence_level: float | None = 0.95
     target_review_rate: float = IEEE_TARGET_REVIEW_RATE
     q_hat_fraud: float = 0.60
     q_hat_legit: float = 0.85
@@ -93,10 +93,17 @@ class IeeeUncertaintyConfig:
             "budget_constrained",
         ):
             raise ValueError(f"Unsupported uncertainty method: {self.method}")
-        if not 0.5 <= self.confidence_level <= 0.999:
-            raise ValueError(
-                f"confidence_level out of range [0.5, 0.999]: {self.confidence_level}"
-            )
+        if self.method == "budget_constrained":
+            if self.confidence_level is not None:
+                raise ValueError(
+                    "confidence_level must be null for method='budget_constrained' "
+                    "(not a formal conformal coverage guarantee)"
+                )
+        else:
+            if self.confidence_level is None or not 0.5 <= self.confidence_level <= 0.999:
+                raise ValueError(
+                    f"confidence_level out of range [0.5, 0.999]: {self.confidence_level}"
+                )
         if not 0.0 < self.target_review_rate < 1.0:
             raise ValueError(
                 f"target_review_rate must be in (0, 1): {self.target_review_rate}"
@@ -168,9 +175,12 @@ class IeeeUncertaintyConfig:
         metrics_summary = data["metrics_summary"]
         if not isinstance(metrics_summary, dict):
             raise TypeError("metrics_summary must be a JSON object")
+        raw_confidence = data["confidence_level"]
         config = cls(
             method=str(data["method"]),
-            confidence_level=float(data["confidence_level"]),
+            confidence_level=(
+                None if raw_confidence is None else float(raw_confidence)
+            ),
             target_review_rate=float(data["target_review_rate"]),
             q_hat_fraud=float(data["q_hat_fraud"]),
             q_hat_legit=float(data["q_hat_legit"]),
