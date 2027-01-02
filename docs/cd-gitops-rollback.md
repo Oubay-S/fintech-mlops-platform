@@ -176,9 +176,13 @@ An earlier uninstrumented injection confirmed Argo CD `selfHeal` also reverted t
 automatically within ~60 s without manual intervention (the deployed image was back to
 `b5d2617…` on the next check).
 
-> **Post-merge note:** committed manifests (`k8s/argocd/**`) target `main`; on the Brev
-> cluster `fintech-root` and the three child Applications currently target the temporary
-> validation branch `test/role3-cd-gitops-live` (which only carries the `targetRevision`
-> override) so Argo CD can sync before this PR is merged. Once this PR is merged to `main`,
-> restore `fintech-root` to `targetRevision: main` (root sync will re-create/update child apps
-> from `main`) and delete the temporary branch.
+> **Post-merge status:** committed manifests (`k8s/argocd/**`) target `main`; on the Brev
+> cluster `fintech-root` and the three child Applications now target `main` as well and the
+> temporary validation branch `test/role3-cd-gitops-live` has been deleted (all four apps
+> `Synced` / `Healthy` on `main`).
+>
+> **GHCR tag resolution in `cd.yml`:** k8s/docs-only commits on `main` do not trigger
+> `docker-publish` (path filters in `ci.yml`), so `verify-ghcr-images` walks the first-parent
+> history from the triggering commit and reuses the most recent ancestor commit for which
+> all 9 GHCR images exist (explicit `workflow_dispatch` `image_tag` bypasses this lookup).
+> The anti-loop guard then skips opening another bump PR once a GitOps bump PR is merged.
