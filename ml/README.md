@@ -130,6 +130,7 @@ This branch adds the separate IEEE-CIS e-commerce checkout model (`ECOM_PAYMENT`
 - P1/P2 artifacts: `ml/training/docs/ieee_eda_report.md`, `ml/training/results/ieee_eda_summary.json`, `ml/training/docs/figures/ieee_*.png`, interactive notebook `ml/training/eda/01_ieee_eda.ipynb`, and tests `ml/training/tests/test_ieee_*.py`.
 - P3 artifacts: `ml/training/docs/ieee_baseline_report.md`, `ml/training/results/ieee_baseline_metrics.json`, `ml/training/docs/figures/ieee_baseline_*.png` (LR + HistGB + XGB; `v3_core` vs `v3_optional`; cold-start/non-US slices).
 - P4 artifacts: `ml/training/configs/ieee_benchmark.yaml`, `ml/training/results/ieee_benchmark_runs.csv` (150 paired rows), `ml/training/results/ieee_benchmark_runs.summary.json`, `ml/training/docs/ieee_benchmark_report.md`, `ml/training/results/ieee_statistical_validation.json`, `ml/training/docs/ieee_statistical_validation.md` (LR/RF/XGB/SVM/MLP × v3_core/v3_optional × 5 folds × 3 seeds; Friedman/Wilcoxon-Holm).
+- P5 artifacts: `ml/training/docs/ieee_conformal_decision_report.md`, `ml/training/results/ieee_conformal_metrics.json`, `ml/training/docs/uncertainty_config_ieee.json` (draft method `budget_constrained`), `ml/training/docs/ieee_robustness_report.md`, `ml/training/results/ieee_robustness_metrics.json`, `ml/training/docs/figures/ieee_conformal_*.png` (calibration, Mondrian sweep 0.50–0.99, E1–E5, temporal + entity-disjoint robustness, cold-start/non-US slices).
 
 Commands (from repo root, using `ml/.venv`):
 
@@ -146,6 +147,10 @@ python -m ml.training.scripts.run_ieee_baseline
 # P4 five-model paired benchmark + statistical validation
 python -m ml.training.scripts.run_ieee_benchmark
 python -m ml.training.scripts.run_ieee_statistics
+
+# P5 calibration, Mondrian conformal sweep, E1-E5 decision simulation, robustness
+python -m ml.training.scripts.run_ieee_conformal
+python -m ml.training.scripts.run_ieee_robustness
 
 # quick benchmark smoke (2 folds, 1 seed; use --append only for exploration)
 python -m ml.training.scripts.run_ieee_benchmark --quick --models lr,xgb --protocol v3_core

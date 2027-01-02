@@ -73,6 +73,9 @@ class IeeeUncertaintyConfig:
     )
     calibration_rows: int = 0
     calibration_frauds: int = 0
+    calibration_method: str = "platt"
+    review_budget: float = 0.10
+    reject_budget: float = 0.005
 
     def __post_init__(self) -> None:
         if not self.feature_names:
@@ -87,6 +90,7 @@ class IeeeUncertaintyConfig:
             "split_conformal",
             "mondrian_conformal",
             "ensemble_bootstrap",
+            "budget_constrained",
         ):
             raise ValueError(f"Unsupported uncertainty method: {self.method}")
         if not 0.5 <= self.confidence_level <= 0.999:
@@ -119,6 +123,12 @@ class IeeeUncertaintyConfig:
             )
         if self.model_family != IEEE_MODEL_FAMILY:
             raise ValueError(f"model_family must be {IEEE_MODEL_FAMILY}: {self.model_family}")
+        if not 0.0 < self.review_budget < 1.0:
+            raise ValueError(f"review_budget must be in (0, 1): {self.review_budget}")
+        if not 0.0 <= self.reject_budget < self.review_budget:
+            raise ValueError(
+                f"reject_budget must be in [0, review_budget): {self.reject_budget}"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         self.validate()
@@ -179,6 +189,9 @@ class IeeeUncertaintyConfig:
             ),
             calibration_rows=int(data.get("calibration_rows", 0)),
             calibration_frauds=int(data.get("calibration_frauds", 0)),
+            calibration_method=str(data.get("calibration_method", "platt")),
+            review_budget=float(data.get("review_budget", 0.10)),
+            reject_budget=float(data.get("reject_budget", 0.005)),
         )
         config.validate()
         return config
