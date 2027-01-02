@@ -257,6 +257,133 @@ def test_predict_uncertain_ambiguous_and_empty_sets(
     assert resp_empty.json()["uncertainty"]["prediction_set"] == []
 
 
+def test_predict_xgboost_native_treeshap_explanations_and_v110_model_info(
+    test_settings: ServingSettings,
+) -> None:
+    """Verify native XGBoost pred_contribs explanations (Issue #61) and v1.1.0 /model-info R5 metrics."""
+    import pandas as pd
+    from sklearn.pipeline import Pipeline
+    from xgboost import XGBClassifier
+
+    from ml.common.artifact_contract import EXPECTED_TRANSFORMED_FEATURES
+    from ml.common.preprocessing import build_features, build_preprocessor
+
+    rows = [
+        {
+            "type": "TRANSFER",
+            "amount": 10000.0,
+            "sender_old_balance": 100000.0,
+            "sender_new_balance": 90000.0,
+            "receiver_old_balance": 5000.0,
+            "receiver_new_balance": 15000.0,
+        },
+        {
+            "type": "CASH_OUT",
+            "amount": 25000.0,
+            "sender_old_balance": 120000.0,
+            "sender_new_balance": 95000.0,
+            "receiver_old_balance": 1000.0,
+            "receiver_new_balance": 26000.0,
+        },
+        {
+            "type": "TRANSFER",
+            "amount": 250000.0,
+            "sender_old_balance": 250000.0,
+            "sender_new_balance": 0.0,
+            "receiver_old_balance": 0.0,
+            "receiver_new_balance": 250000.0,
+        },
+        {
+            "type": "CASH_OUT",
+            "amount": 420000.0,
+            "sender_old_balance": 420000.0,
+            "sender_new_balance": 0.0,
+            "receiver_old_balance": 1200.0,
+            "receiver_new_balance": 421200.0,
+        },
+    ]
+    feature_df = build_features(pd.DataFrame(rows))
+    xgb_pipe = Pipeline(
+        steps=[
+            ("preprocessor", build_preprocessor()),
+            (
+                "classifier",
+                XGBClassifier(
+                    n_estimators=10,
+                    max_depth=3,
+                    learning_rate=0.3,
+                    random_state=42,
+                    n_jobs=1,
+                ),
+            ),
+        ]
+    )
+    xgb_pipe.fit(feature_df, [0, 0, 1, 1])
+
+    xgb_cfg = UncertaintyConfigContract(
+        method="mondrian_conformal",
+        confidence_level=0.99,
+        target_review_rate=0.05,
+        q_hat_fraud=0.35,
+        q_hat_legit=0.35,
+        algorithm="XGBClassifier",
+        metrics_summary={
+            "roc_auc": 1.0,
+            "pr_auc": 1.0,
+            "f1": 1.0,
+            "precision": 1.0,
+            "recall": 1.0,
+            "mcc": 1.0,
+            "brier_score": 3.34e-7,
+            "expected_review_rate": 0.043991,
+            "model_uncertain_rate": 0.009352,
+            "balance_ratio_high_rate": 0.034639,
+            "review_balance_ratio": 0.95,
+            "inference_p95_ms": 8.056,
+        },
+    )
+    xgb_predictor = TrainedModelPredictor(
+        model=xgb_pipe,
+        uncertainty_config=xgb_cfg,
+        model_name="fraud-detector",
+        model_version="1",
+        model_alias="production",
+    )
+    holder = ModelRegistryHolder(test_settings)
+    holder.set_predictor(xgb_predictor, load_seconds=0.05)
+    client = TestClient(create_app(settings=test_settings, holder=holder))
+
+    pred_resp = client.post(
+        "/predict",
+        json={
+            "schema_version": "1.0",
+            "request_id": str(uuid4()),
+            "features": {
+                "type": "TRANSFER",
+                "amount": 250000.0,
+                "sender_old_balance": 250000.0,
+                "sender_new_balance": 0.0,
+                "receiver_old_balance": 0.0,
+                "receiver_new_balance": 250000.0,
+            },
+        },
+    )
+    assert pred_resp.status_code == 200
+    explanations = pred_resp.json()["explanations"]
+    assert isinstance(explanations, list) and len(explanations) == 3
+    for item in explanations:
+        assert item["feature"] in EXPECTED_TRANSFORMED_FEATURES
+        assert isinstance(item["contribution"], float)
+
+    info_resp = client.get("/model-info")
+    assert info_resp.status_code == 200
+    summary = info_resp.json()["metrics_summary"]
+    assert summary["expected_review_rate"] == pytest.approx(0.043991)
+    assert summary["model_uncertain_rate"] == pytest.approx(0.009352)
+    assert summary["balance_ratio_high_rate"] == pytest.approx(0.034639)
+    assert summary["review_balance_ratio"] == pytest.approx(0.95)
+
+
 # ---------------------------------------------------------------------------
 # 3. Security: X-Internal-Api-Key (401 without it; probes and /metrics exempt)
 # ---------------------------------------------------------------------------
@@ -469,9 +596,9 @@ def test_predict_zero_amount_accepted_for_paysim_parity(
 
 
 # ---------------------------------------------------------------------------
-# 5. Visualization Endpoint (/viz/{method}) & Point Cap (2,000 points)
+# 5. Visualization Endpoint (/viz/{method}) & Point Cap (5,000 points)
 # ---------------------------------------------------------------------------
-def test_viz_endpoint_404_when_missing_and_caps_at_2000_points(
+def test_viz_endpoint_404_when_missing_and_caps_at_5000_points(
     test_settings: ServingSettings, loaded_holder: ModelRegistryHolder
 ) -> None:
     client = TestClient(create_app(settings=test_settings, holder=loaded_holder))
@@ -481,7 +608,7 @@ def test_viz_endpoint_404_when_missing_and_caps_at_2000_points(
     assert missing_resp.status_code == 404
     assert missing_resp.json()["code"] == "NOT_FOUND"
 
-    # Write 2,500 points into pca.json and verify response caps at 2,000
+    # Write 5,500 points into pca.json and verify response caps at 5,000
     points = [
         {
             "x": float(i) * 0.01,
@@ -494,7 +621,7 @@ def test_viz_endpoint_404_when_missing_and_caps_at_2000_points(
             "amount": 1000.0,
             "balance_drain_ratio": 0.5,
         }
-        for i in range(2500)
+        for i in range(5500)
     ]
     pca_file = test_settings.viz_data_dir / "pca.json"
     pca_file.write_text(
@@ -514,8 +641,8 @@ def test_viz_endpoint_404_when_missing_and_caps_at_2000_points(
     assert ok_resp.status_code == 200
     data = ok_resp.json()
     assert data["method"] == "pca"
-    assert data["n_points"] == 2000
-    assert len(data["points"]) == 2000
+    assert data["n_points"] == 5000
+    assert len(data["points"]) == 5000
 
 
 # ---------------------------------------------------------------------------

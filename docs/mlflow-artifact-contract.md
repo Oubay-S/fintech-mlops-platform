@@ -61,7 +61,7 @@ Given calibrated fraud probability $p_{\text{fraud}} = P(Y = 1 \mid x)$ and legi
 | $1 - p_{\text{fraud}} \le \hat{q}_{\text{fraud}}$ | `["fraud"]` | `BLOCK` | $\text{round}(H_2(p), 6)$ | *(confident)* |
 | Both conditions hold | `["legit", "fraud"]` | `HUMAN_REVIEW` | $\text{round}(H_2(p), 6)$ | `ambiguous_set` |
 | Neither holds | `[]` | `HUMAN_REVIEW` | `0.85` | `empty_set` |
-| Singleton `["legit"]` with score $\ge 0.50$ | `["legit"]` | `HUMAN_REVIEW` | $\text{round}(H_2(p), 6)$ | `high_uncertainty_score` |
+| Singleton `["legit"]` with score $\ge 0.50$ | `["legit"]` | `HUMAN_REVIEW` | $\text{round}(H_2(p), 6)$ | `high_score` |
 
 ---
 

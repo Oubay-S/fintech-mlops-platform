@@ -71,9 +71,9 @@ def test_grafana_ml_serving_dashboard_is_valid_and_aligned_with_metrics() -> Non
             referenced = set(_METRIC_RE.findall(expr))
             assert referenced, f"No ml_* metric found in expr: {expr}"
             unknown = referenced - allowed_metrics
-            assert not unknown, (
-                f"Unknown ml_* metrics in dashboard panel '{panel['title']}': {unknown}"
-            )
+            assert (
+                not unknown
+            ), f"Unknown ml_* metrics in dashboard panel '{panel['title']}': {unknown}"
 
     joined = "\n".join(all_exprs)
     # Verify all Issue #32 required metrics are plotted
@@ -86,9 +86,9 @@ def test_grafana_ml_serving_dashboard_is_valid_and_aligned_with_metrics() -> Non
         "ml_ready",
         "ml_human_review_requests_total",
     ):
-        assert required_metric in joined, (
-            f"Dashboard missing required metric '{required_metric}'"
-        )
+        assert (
+            required_metric in joined
+        ), f"Dashboard missing required metric '{required_metric}'"
 
     # Verify p50, p90, p95, p99 latency quantiles are present
     for quantile in ("0.50", "0.90", "0.95", "0.99"):
@@ -133,6 +133,6 @@ def test_prometheus_uncertainty_alert_rule_is_valid_and_aligned_with_metrics() -
         referenced = set(_METRIC_RE.findall(expr))
         assert referenced, f"Alert '{alert_name}' references no ml_* metric"
         unknown = referenced - allowed_metrics
-        assert not unknown, (
-            f"Alert '{alert_name}' references unknown ml_* metrics: {unknown}"
-        )
+        assert (
+            not unknown
+        ), f"Alert '{alert_name}' references unknown ml_* metrics: {unknown}"

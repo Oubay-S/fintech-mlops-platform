@@ -6,7 +6,10 @@ FROM python:3.11-slim AS runner
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1
 
 WORKDIR /app
 
@@ -20,12 +23,13 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 # Copy shared preprocessing/schema package (ml/common), MLOps pipeline + evaluation
 # artifacts (ml/pipeline, ml/training/results, ml/training/package) for K8s/CI seeder jobs,
-# and the serving application (ml/serving)
+# precomputed 5,000-point 2D embeddings (ml/visualization/data), and the serving application (ml/serving)
 COPY ml/__init__.py ./ml/__init__.py
 COPY ml/common ./ml/common
 COPY ml/pipeline ./ml/pipeline
 COPY ml/training/results ./ml/training/results
 COPY ml/training/package ./ml/training/package
+COPY ml/visualization/data ./ml/visualization/data
 COPY ml/serving ./ml/serving
 COPY docs/api/ml-predict-openapi.yaml ./docs/api/ml-predict-openapi.yaml
 

@@ -176,30 +176,58 @@ class TrainedModelPredictor(Predictor):
     def _extract_fast_explanations(
         self, engineered_df: pd.DataFrame
     ) -> list[FeatureExplanation] | None:
-        """Compute sub-millisecond linear feature attributions if the underlying pipeline exposes them."""
+        """Compute sub-millisecond native feature attributions (linear weights or XGBoost TreeSHAP)."""
         try:
             named_steps: dict[str, Any] = getattr(self._model, "named_steps", {})
             preprocessor = named_steps.get("preprocessor")
             classifier = named_steps.get("classifier")
             if preprocessor is None or classifier is None:
                 return None
+
             coef = getattr(classifier, "coef_", None)
-            if coef is None:
+            get_booster = getattr(classifier, "get_booster", None)
+            if coef is None and not callable(get_booster):
                 return None
 
             transformed = preprocessor.transform(engineered_df)
-            feature_names = list(preprocessor.get_feature_names_out())
-            weights = np.asarray(coef[0], dtype=float)
-            values = np.asarray(transformed[0], dtype=float)
-            contribs = weights * values
+            clean_names = [
+                str(name).removeprefix("num__").removeprefix("cat__")
+                for name in preprocessor.get_feature_names_out()
+            ]
+
+            contribs: np.ndarray | None = None
+            if coef is not None:
+                weights = np.asarray(coef[0], dtype=float)
+                values = np.asarray(transformed[0], dtype=float)
+                if len(weights) == len(clean_names) and len(values) == len(clean_names):
+                    contribs = weights * values
+            elif callable(get_booster):
+                import xgboost as xgb
+
+                booster = get_booster()
+                arr = np.asarray(transformed, dtype=np.float32)
+                dmat = (
+                    xgb.DMatrix(arr, feature_names=list(booster.feature_names))
+                    if booster.feature_names is not None
+                    else xgb.DMatrix(arr)
+                )
+                raw_contribs = np.asarray(
+                    booster.predict(dmat, pred_contribs=True), dtype=float
+                )
+                if (
+                    raw_contribs.ndim == 2
+                    and raw_contribs.shape[1] == len(clean_names) + 1
+                ):
+                    contribs = raw_contribs[0, :-1]
+
+            if contribs is None or len(contribs) != len(clean_names):
+                return None
 
             top_indices = np.argsort(np.abs(contribs))[::-1][:3]
             return [
                 FeatureExplanation(
-                    feature=str(feature_names[idx])
-                    .removeprefix("num__")
-                    .removeprefix("cat__"),
-                    contribution=round(float(contribs[idx]), 4),
+                    feature=clean_names[int(idx)],
+                    contribution=round(float(contribs[int(idx)]), 4),
                 )
                 for idx in top_indices
             ]
@@ -278,6 +306,9 @@ class TrainedModelPredictor(Predictor):
                 mcc=m.get("mcc"),
                 brier_score=m.get("brier_score"),
                 expected_review_rate=m.get("expected_review_rate"),
+                model_uncertain_rate=m.get("model_uncertain_rate"),
+                balance_ratio_high_rate=m.get("balance_ratio_high_rate"),
+                review_balance_ratio=m.get("review_balance_ratio"),
                 inference_p95_ms=m.get("inference_p95_ms"),
             ),
             contract_features=list(CONTRACT_FEATURES),
