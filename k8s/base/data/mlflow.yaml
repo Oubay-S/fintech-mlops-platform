@@ -141,12 +141,12 @@ spec:
           resources:
             requests:
               cpu: 150m
-              # MLflow 3.19 + pyarrow/numpy 2 + 2 Gunicorn workers OOMKilled at
-              # 768Mi during startup; 1536Mi leaves headroom.
+              # MLflow 3.19 + pyarrow/numpy 2 + 2 Gunicorn workers peaked above
+              # 1.5Gi (OOMKilled at 768Mi and 1536Mi); 3Gi leaves headroom.
               memory: 512Mi
             limits:
               cpu: 500m
-              memory: 1536Mi
+              memory: 3Gi
           volumeMounts:
             - name: tmp
               mountPath: /tmp
