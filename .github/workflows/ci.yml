@@ -133,6 +133,15 @@ jobs:
             fi
           fi
 
+      - name: Upload JaCoCo coverage reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jacoco-coverage
+          path: services/*/target/site/jacoco/jacoco.xml
+          retention-days: 7
+          if-no-files-found: ignore
+
   # ==========================================
   # 3b. Container Image Validation + SBOM + Trivy
   # ==========================================
@@ -652,6 +661,65 @@ jobs:
           trivyignores: '.trivyignore.yaml'
 
   # ==========================================
+  # 8b. SonarCloud Analysis + Quality Gate (#59)
+  # ==========================================
+  sonarcloud:
+    name: SonarCloud Analysis & Quality Gate
+    needs: [filter, backend-services]
+    # Runs on every PR/main push (also when only ML/frontend/docs changed and
+    # backend-services was skipped). The JaCoCo artifact is optional so the job
+    # stays useful before/without the Maven coverage plugin.
+    if: >-
+      always() &&
+      needs.filter.result == 'success' &&
+      needs.backend-services.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download JaCoCo coverage reports
+        if: needs.backend-services.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jacoco-coverage
+          path: services
+
+      - name: Authenticate to SonarCloud (secretless OIDC)
+        id: sonar-auth
+        # Primary auth is GitHub OIDC (no stored secret). If the SonarCloud org
+        # has not enabled secretless analysis, fall back to the optional
+        # SONAR_TOKEN secret (see docs/sonarcloud.md).
+        continue-on-error: true
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          export-env: "false"
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token || secrets.SONAR_TOKEN }}
+        with:
+          args: >-
+            -Dsonar.organization=${{ steps.sonar-auth.outputs.organization || 'oubay-s' }}
+            -Dsonar.projectKey=${{ steps.sonar-auth.outputs.project-key || 'Oubay-S_fintech-mlops-platform' }}
+
+      - name: SonarCloud Quality Gate
+        uses: SonarSource/sonarqube-quality-gate-action@7a5fffe8e523c40e0c740b6bc2712ab503e52efa # v1.2.1
+        with:
+          pollingTimeoutSec: 600
+        env:
+          SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token || secrets.SONAR_TOKEN }}
+
+  # ==========================================
   # 9. Unified Status Gate (Required Check)
   # ==========================================
   ci-status:
@@ -667,6 +735,7 @@ jobs:
       - k8s-validation
       - compose-validation
       - trivy-security
+      - sonarcloud
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -674,7 +743,7 @@ jobs:
       - name: Verify All Gates Passed
         run: |
           echo "Verifying job results..."
-          RESULTS="${{ needs.gitleaks.result }} ${{ needs.filter.result }} ${{ needs.backend-services.result }} ${{ needs.docker-images.result }} ${{ needs.docker-publish.result }} ${{ needs.ml-services.result }} ${{ needs.frontend.result }} ${{ needs.k8s-validation.result }} ${{ needs.compose-validation.result }} ${{ needs.trivy-security.result }}"
+          RESULTS="${{ needs.gitleaks.result }} ${{ needs.filter.result }} ${{ needs.backend-services.result }} ${{ needs.docker-images.result }} ${{ needs.docker-publish.result }} ${{ needs.ml-services.result }} ${{ needs.frontend.result }} ${{ needs.k8s-validation.result }} ${{ needs.compose-validation.result }} ${{ needs.trivy-security.result }} ${{ needs.sonarcloud.result }}"
           echo "Job statuses: $RESULTS"
           if echo "$RESULTS" | grep -qE "failure|cancelled"; then
             echo "❌ One or more CI Quality Gate jobs failed or were cancelled."
