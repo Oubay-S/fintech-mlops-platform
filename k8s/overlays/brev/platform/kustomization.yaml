@@ -12,21 +12,21 @@ labels:
 
 images:
   - name: ghcr.io/oubay-s/fintech-api-gateway
-    newTag: 7baab96cde2956b0a6884daf8d3fa83b6459fe0d
+    newTag: df07547a1ae6705e38315b5b9a3299de3bd1b31f
   - name: ghcr.io/oubay-s/fintech-auth-service
-    newTag: 7baab96cde2956b0a6884daf8d3fa83b6459fe0d
+    newTag: df07547a1ae6705e38315b5b9a3299de3bd1b31f
   - name: ghcr.io/oubay-s/fintech-customer-service
-    newTag: 7baab96cde2956b0a6884daf8d3fa83b6459fe0d
+    newTag: df07547a1ae6705e38315b5b9a3299de3bd1b31f
   - name: ghcr.io/oubay-s/fintech-transaction-service
-    newTag: 7baab96cde2956b0a6884daf8d3fa83b6459fe0d
+    newTag: df07547a1ae6705e38315b5b9a3299de3bd1b31f
   - name: ghcr.io/oubay-s/fintech-risk-service
-    newTag: 7baab96cde2956b0a6884daf8d3fa83b6459fe0d
+    newTag: df07547a1ae6705e38315b5b9a3299de3bd1b31f
   - name: ghcr.io/oubay-s/fintech-notification-service
-    newTag: 7baab96cde2956b0a6884daf8d3fa83b6459fe0d
+    newTag: df07547a1ae6705e38315b5b9a3299de3bd1b31f
   - name: ghcr.io/oubay-s/fintech-audit-service
-    newTag: 7baab96cde2956b0a6884daf8d3fa83b6459fe0d
+    newTag: df07547a1ae6705e38315b5b9a3299de3bd1b31f
   - name: ghcr.io/oubay-s/fintech-ml-serving
-    newTag: 7baab96cde2956b0a6884daf8d3fa83b6459fe0d
+    newTag: df07547a1ae6705e38315b5b9a3299de3bd1b31f
 
 # Brev single-node profile: start at 1 replica, let HPA scale 1-3.
 # No external TLS terminator yet -> trust proxy headers stays false.
