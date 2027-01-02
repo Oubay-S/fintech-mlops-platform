@@ -442,19 +442,15 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_GITHUB_REPO,
         help=f"GitHub repository in 'owner/name' format (default: {DEFAULT_GITHUB_REPO})",
     )
-    parser.add_argument(
-        "--output",
-        default=None,
-        help="Optional destination path override for the extracted .joblib artifact",
-    )
     args = parser.parse_args(argv)
 
     try:
+        spec = get_model_family(args.model_family)
         report = fetch_model(
             repo=args.repo,
             tag=args.tag,
-            output_path=Path(args.output) if args.output else None,
-            family=args.model_family,
+            output_path=spec.local_model_path,
+            family=spec,
         )
         print(json.dumps(report, indent=2))
         return EXIT_SUCCESS

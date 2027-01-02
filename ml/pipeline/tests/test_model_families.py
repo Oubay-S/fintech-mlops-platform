@@ -421,3 +421,176 @@ def test_validate_gate_rejects_nan_metrics(tmp_path: Path) -> None:
         gate_main(["--alias", "candidate", "--tracking-uri", tracking_uri])
         == EXIT_GATE_FAILURE
     )
+
+
+def test_ieee_populate_mlflow_end_to_end_and_gate_pass(tmp_path: Path) -> None:
+    """Exercise real populate(..., family='ieee') + validate_gate(..., family='ieee') on isolated MLflow."""
+    from dataclasses import replace
+
+    from mlflow.tracking import MlflowClient
+    from sklearn.compose import ColumnTransformer
+    from sklearn.preprocessing import FunctionTransformer
+
+    from ml.pipeline.mlflow_config import EXIT_SUCCESS
+    from ml.pipeline.populate_mlflow import populate
+
+    ieee = get_model_family("ieee")
+    raw_cfg = json.loads(ieee.uncertainty_json_path.read_text(encoding="utf-8"))
+    expected_cols = list(raw_cfg["transformed_feature_names"])
+
+    X = pd.DataFrame(
+        np.tile(np.linspace(0.0, 1.0, len(expected_cols)), (6, 1)),
+        columns=expected_cols,
+    )
+    y = np.array([0, 0, 0, 1, 1, 1], dtype=int)
+    pre = ColumnTransformer(
+        transformers=[
+            ("id", FunctionTransformer(feature_names_out="one-to-one"), expected_cols)
+        ],
+        verbose_feature_names_out=False,
+    )
+    base_pipe = Pipeline(
+        steps=[
+            ("preprocessor", pre),
+            (
+                "classifier",
+                XGBClassifier(
+                    n_estimators=2,
+                    max_depth=2,
+                    random_state=42,
+                    eval_metric="logloss",
+                ),
+            ),
+        ]
+    )
+    base_pipe.fit(X, y)
+    cal = IeeeProbabilityCalibrator.fit(
+        base_pipe.predict_proba(X)[:, 1], y, method="platt"
+    )
+    calibrated = IeeeCalibratedModel(base_pipe, cal)
+    model_path = tmp_path / "final_ieee_contract_model.joblib"
+    joblib.dump(
+        {"model": calibrated, "pipeline": base_pipe, "config": raw_cfg}, model_path
+    )
+
+    tracking_uri = create_isolated_mlflow_uri(tmp_path, subdir="ieee_mlflow")
+    populate(
+        tracking_uri=tracking_uri,
+        local_model_path=model_path,
+        reset=True,
+        family=replace(ieee, local_model_path=model_path),
+    )
+
+    client = MlflowClient(tracking_uri=tracking_uri)
+    mv = client.get_model_version_by_alias(ieee.model_name, "candidate")
+    run = client.get_run(mv.run_id)
+    assert run.data.tags["data_source"] == "ieee-cis"
+    assert run.data.tags["model_family"] == "IEEE_CIS"
+    assert run.data.tags["confidence_level"] == "null"
+    assert run.data.tags["dataset_version"] == "ieee_cis_v1"
+    artifact_names = {a.path for a in client.list_artifacts(mv.run_id)}
+    assert {
+        "model",
+        "uncertainty_config.json",
+        "statistical_validation.json",
+    }.issubset(artifact_names)
+
+    # Full validate_gate & promote dry-run must pass end-to-end for IEEE
+    assert (
+        gate_main(
+            [
+                "--model-family",
+                "ieee",
+                "--alias",
+                "candidate",
+                "--tracking-uri",
+                tracking_uri,
+            ]
+        )
+        == EXIT_SUCCESS
+    )
+    assert (
+        promote_main(
+            [
+                "--model-family",
+                "ieee",
+                "--from-alias",
+                "candidate",
+                "--to-alias",
+                "staging",
+                "--dry-run",
+                "--tracking-uri",
+                tracking_uri,
+            ]
+        )
+        == EXIT_SUCCESS
+    )
+
+
+def test_load_gate_thresholds_rejects_bool_and_non_finite(tmp_path: Path) -> None:
+    paysim = get_model_family("paysim")
+    base_yaml = paysim.thresholds_path.read_text(encoding="utf-8")
+
+    bool_yaml = tmp_path / "bool_thresholds.yaml"
+    bool_yaml.write_text(
+        base_yaml.replace("min_pr_auc: 0.90", "min_pr_auc: true"), encoding="utf-8"
+    )
+    with pytest.raises(PipelineInfraError, match="not bool"):
+        load_gate_thresholds(bool_yaml, family="paysim")
+
+    nan_yaml = tmp_path / "nan_thresholds.yaml"
+    nan_yaml.write_text(
+        base_yaml.replace("min_pr_auc: 0.90", "min_pr_auc: .nan"), encoding="utf-8"
+    )
+    with pytest.raises(PipelineInfraError, match="finite"):
+        load_gate_thresholds(nan_yaml, family="paysim")
+
+
+def test_conformal_eval_rejects_null_confidence_when_coverage_required() -> None:
+    ieee = get_model_family("ieee")
+    paysim = get_model_family("paysim")
+    raw_bytes = ieee.uncertainty_json_path.read_bytes()
+    raw_cfg = json.loads(raw_bytes.decode("utf-8"))
+    sha = ieee_sha256(raw_cfg)
+    thresholds = load_gate_thresholds(family=paysim)
+
+    res = verify_conformal_artifact_and_coverage(
+        run_id="run-null-cov",
+        run_tags={"uncertainty_config_sha256": sha},
+        run_metrics={"expected_review_rate": 0.05},
+        raw_config=raw_cfg,
+        raw_bytes=raw_bytes,
+        thresholds=thresholds,
+        family="ieee",
+    )
+    assert res.passed is False
+    assert any("Missing 'confidence_level'" in f for f in res.failures)
+
+
+def test_fetch_model_rejects_ambiguous_sha256sums_and_unfrozen_suffix(
+    tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w") as zf:
+        zf.writestr("a/model/final_contract_model.joblib", b"one")
+        zf.writestr("a/SHA256SUMS", f"{'0' * 64}  model/final_contract_model.joblib\n")
+        zf.writestr("b/SHA256SUMS", f"{'0' * 64}  model/final_contract_model.joblib\n")
+    zip_bytes = zip_buf.getvalue()
+
+    with pytest.raises(PipelineInfraError, match="multiple ambiguous 'SHA256SUMS'"):
+        extract_and_verify_archive(
+            zip_bytes=zip_bytes,
+            expected_zip_sha256=hashlib.sha256(zip_bytes).hexdigest(),
+            output_path=tmp_path / "out.joblib",
+        )
+
+    unfrozen = replace(get_model_family("ieee"), model_zip_suffix=None)
+    with pytest.raises(PipelineInfraError, match="not configured yet"):
+        extract_and_verify_archive(
+            zip_bytes=zip_bytes,
+            expected_zip_sha256=hashlib.sha256(zip_bytes).hexdigest(),
+            output_path=tmp_path / "out.joblib",
+            family=unfrozen,
+        )
