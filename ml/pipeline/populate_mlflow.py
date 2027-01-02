@@ -43,25 +43,23 @@ from xgboost import XGBClassifier
 from ml.common.artifact_contract import (
     CANDIDATE_ALIAS,
     DATA_SOURCE_TAG,
-    DEFAULT_EXPERIMENT_NAME,
-    EXPECTED_TRANSFORMED_FEATURES,
-    MODEL_ARTIFACT_PATH,
     PREVIOUS_ALIAS,
     PRODUCTION_ALIAS,
-    REGISTERED_MODEL_NAME,
     STAGING_ALIAS,
-    UNCERTAINTY_SHA256_TAG,
-    UncertaintyConfig,
-    compute_uncertainty_sha256,
 )
 from ml.pipeline.mlflow_config import (
+    DEFAULT_MODEL_FAMILY,
     EXIT_INFRA_ERROR,
     EXIT_SUCCESS,
+    MODEL_FAMILIES,
     REPO_ROOT,
+    ModelFamilySpec,
     PipelineInfraError,
     get_git_sha,
+    get_model_family,
     resolve_tracking_uri,
 )
+from ml.pipeline.model_families import load_family_contract
 
 BENCHMARK_CSV_PATH = REPO_ROOT / "ml" / "training" / "results" / "benchmark_runs.csv"
 STATISTICS_JSON_PATH = (
@@ -97,41 +95,64 @@ def _is_finite_number(val: object) -> bool:
 
 
 def load_champion_pipeline(
-    local_model_path: Path = LOCAL_MODEL_PATH,
-    expected_config_path: Path = UNCERTAINTY_JSON_PATH,
-) -> Pipeline:
-    """Strictly load and validate the real PaySim-trained Champion Pipeline from disk.
+    local_model_path: Path | None = None,
+    expected_config_path: Path | None = None,
+    *,
+    family: str | ModelFamilySpec = DEFAULT_MODEL_FAMILY,
+) -> Any:
+    """Strictly load and validate the real trained Champion model artifact for `family`.
 
-    Raises `PipelineInfraError` if the `.joblib` file does not exist, is not a
-    dictionary containing both a fitted scikit-learn `Pipeline` (`XGBClassifier`)
-    and an embedded `config` dictionary, does not match the 14-column transformed
-    feature contract, or has an embedded uncertainty config whose canonical SHA-256
-    disagrees with `expected_config_path`. Never builds a surrogate model.
+    For PaySim (`artifact_model_key='pipeline'`), returns the fitted sklearn `Pipeline`.
+    For IEEE (`artifact_model_key='model'`), returns the Platt-calibrated model wrapper
+    (`IeeeCalibratedModel`) and NEVER returns the raw uncalibrated `Pipeline`.
+    Raises `PipelineInfraError` on any missing/mismatched artifact, config, or signature.
     """
-    if not local_model_path.exists():
+    spec = get_model_family(family)
+    contract = load_family_contract(spec)
+
+    resolved_model_path = (
+        local_model_path if local_model_path is not None else spec.local_model_path
+    )
+    if resolved_model_path is None:
         raise PipelineInfraError(
-            f"Real trained model not found at '{local_model_path}'. "
-            "No surrogate or fallback model is permitted. "
-            "Run 'python -m ml.pipeline.fetch_model' to download and verify the "
-            "official release model artifact into 'ml/data/processed/'."
+            f"Local model path is not configured yet for model family '{spec.name}'. "
+            "Wait for Role 4 to freeze the release archive layout before invoking populate_mlflow."
         )
 
-    if not expected_config_path.exists():
+    resolved_config_path = (
+        expected_config_path
+        if expected_config_path is not None
+        else spec.uncertainty_json_path
+    )
+
+    if not resolved_model_path.exists():
+        fetch_cmd = (
+            "python -m ml.pipeline.fetch_model"
+            if spec.name == DEFAULT_MODEL_FAMILY
+            else f"python -m ml.pipeline.fetch_model --model-family {spec.name}"
+        )
         raise PipelineInfraError(
-            f"Expected uncertainty config file not found at '{expected_config_path}' "
-            f"for atomic validation of model '{local_model_path}'."
+            f"Real trained model not found at '{resolved_model_path}'. "
+            "No surrogate or fallback model is permitted. "
+            f"Run '{fetch_cmd}' to download and verify the official release model artifact."
+        )
+
+    if not resolved_config_path.exists():
+        raise PipelineInfraError(
+            f"Expected uncertainty config file not found at '{resolved_config_path}' "
+            f"for atomic validation of model '{resolved_model_path}'."
         )
 
     try:
-        loaded = joblib.load(local_model_path)
+        loaded = joblib.load(resolved_model_path)
     except Exception as exc:
         raise PipelineInfraError(
-            f"Failed to deserialize model artifact at '{local_model_path}': {exc}"
+            f"Failed to deserialize model artifact at '{resolved_model_path}': {exc}"
         ) from exc
 
     if not isinstance(loaded, dict) or not isinstance(loaded.get("pipeline"), Pipeline):
         raise PipelineInfraError(
-            f"Invalid model structure in '{local_model_path}': expected a "
+            f"Invalid model structure in '{resolved_model_path}': expected a "
             "dict with key 'pipeline' containing a scikit-learn Pipeline, got "
             f"{type(loaded).__name__}."
         )
@@ -140,34 +161,70 @@ def load_champion_pipeline(
     embedded_config: Any = loaded.get("config")
     if not isinstance(embedded_config, dict):
         raise PipelineInfraError(
-            f"Model artifact at '{local_model_path}' is missing embedded 'config' "
-            f"dictionary; cannot atomically verify against '{expected_config_path}'."
+            f"Model artifact at '{resolved_model_path}' is missing embedded 'config' "
+            f"dictionary; cannot atomically verify against '{resolved_config_path}'."
         )
 
     # Enforce strict atomic coupling between embedded model config and package config
     try:
-        with open(expected_config_path, "r", encoding="utf-8") as f:
+        with open(resolved_config_path, "r", encoding="utf-8") as f:
             expected_dict = json.load(f)
-        embedded_sha = compute_uncertainty_sha256(embedded_config)
-        expected_sha = compute_uncertainty_sha256(expected_dict)
+        if not isinstance(expected_dict, dict):
+            raise TypeError("Top-level uncertainty config JSON must be an object.")
+        embedded_sha = contract.compute_uncertainty_sha256(embedded_config)
+        expected_sha = contract.compute_uncertainty_sha256(expected_dict)
+    except PipelineInfraError:
+        raise
     except Exception as exc:
         raise PipelineInfraError(
-            f"Failed to compute uncertainty config checksums for '{local_model_path}': {exc}"
+            f"Failed to compute uncertainty config checksums for '{resolved_model_path}': {exc}"
         ) from exc
 
     if embedded_sha != expected_sha:
         raise PipelineInfraError(
-            f"Model artifact at '{local_model_path}' has embedded uncertainty config mismatch with '{expected_config_path}': "
+            f"Model artifact at '{resolved_model_path}' has embedded uncertainty config mismatch with '{resolved_config_path}': "
             f"embedded SHA-256 '{embedded_sha}' != expected SHA-256 '{expected_sha}'. "
             "Refusing to register a decoupled model whose conformal parameters do not match model weights."
         )
+
+    # Select calibrated wrapper ('model') for IEEE or raw contract Pipeline ('pipeline') for PaySim.
+    if spec.artifact_model_key == "pipeline":
+        served_model: Any = pipeline
+    else:
+        served_model = loaded.get(spec.artifact_model_key)
+        if served_model is None or not callable(
+            getattr(served_model, "predict_proba", None)
+        ):
+            raise PipelineInfraError(
+                f"Model artifact at '{resolved_model_path}' is missing required calibrated "
+                f"'{spec.artifact_model_key}' object with predict_proba() for family '{spec.name}'. "
+                "Refusing to register the uncalibrated base pipeline."
+            )
+        if not isinstance(getattr(served_model, "named_steps", None), dict):
+            raise PipelineInfraError(
+                f"Calibrated '{spec.artifact_model_key}' object in '{resolved_model_path}' "
+                "must expose named_steps mapping for preprocessor/classifier validation."
+            )
+
+    if contract.validate_pipeline is not None:
+        try:
+            contract.validate_pipeline(
+                pipeline, resolved_model_path, resolved_config_path
+            )
+        except PipelineInfraError:
+            raise
+        except Exception as exc:
+            raise PipelineInfraError(
+                f"Pipeline validation failed under '{spec.contract_module}' for '{resolved_model_path}': {exc}"
+            ) from exc
+        return served_model
 
     if (
         "preprocessor" not in pipeline.named_steps
         or "classifier" not in pipeline.named_steps
     ):
         raise PipelineInfraError(
-            f"Pipeline in '{local_model_path}' is missing required steps "
+            f"Pipeline in '{resolved_model_path}' is missing required steps "
             f"('preprocessor', 'classifier'); found {list(pipeline.named_steps.keys())}."
         )
 
@@ -176,7 +233,7 @@ def load_champion_pipeline(
 
     if not isinstance(classifier, XGBClassifier):
         raise PipelineInfraError(
-            f"Champion pipeline classifier in '{local_model_path}' must be an "
+            f"Champion pipeline classifier in '{resolved_model_path}' must be an "
             f"XGBClassifier; got {type(classifier).__name__}."
         )
 
@@ -187,35 +244,52 @@ def load_champion_pipeline(
         transformed_names = [str(col) for col in preprocessor.get_feature_names_out()]
     except Exception as exc:
         raise PipelineInfraError(
-            f"Pipeline in '{local_model_path}' is not fitted or failed validation: {exc}"
+            f"Pipeline in '{resolved_model_path}' is not fitted or failed validation: {exc}"
         ) from exc
 
-    if transformed_names != list(EXPECTED_TRANSFORMED_FEATURES):
+    expected_transformed = (
+        list(contract.expected_transformed_features)
+        if contract.expected_transformed_features is not None
+        else list(expected_dict.get("transformed_feature_names") or [])
+    )
+    if not expected_transformed:
         raise PipelineInfraError(
-            f"Pipeline preprocessor feature signature mismatch in '{local_model_path}': "
-            f"expected {list(EXPECTED_TRANSFORMED_FEATURES)}, got {transformed_names}."
+            f"No expected transformed feature signature available for family '{spec.name}' "
+            f"in '{spec.contract_module}' or '{resolved_config_path}'."
         )
 
-    return pipeline
+    if transformed_names != expected_transformed:
+        raise PipelineInfraError(
+            f"Pipeline preprocessor feature signature mismatch in '{resolved_model_path}': "
+            f"expected {expected_transformed}, got {transformed_names}."
+        )
+
+    return served_model
 
 
-def _extract_benchmark_metrics(df: pd.DataFrame, model_code: str) -> dict[str, float]:
-    """Compute genuine mean cross-validation metrics for `model_code` under contract protocol.
+def _extract_benchmark_metrics(
+    df: pd.DataFrame,
+    model_code: str,
+    *,
+    source_path: Path = BENCHMARK_CSV_PATH,
+    protocol: str = "contract",
+) -> dict[str, float]:
+    """Compute genuine mean cross-validation metrics for `model_code` under `protocol`.
 
-    Strictly reads columns from `benchmark_runs.csv` without fabricating any
+    Strictly reads columns from `source_path` without fabricating any
     missing metrics. Raises `PipelineInfraError` if `model_code` has no rows.
     """
     if "protocol" not in df.columns or "model" not in df.columns:
         raise PipelineInfraError(
-            f"'{BENCHMARK_CSV_PATH}' is missing required 'protocol' or 'model' columns."
+            f"'{source_path}' is missing required 'protocol' or 'model' columns."
         )
 
-    contract_df = df[df["protocol"] == "contract"]
-    m_df = contract_df[contract_df["model"] == model_code]
+    protocol_df = df[df["protocol"] == protocol]
+    m_df = protocol_df[protocol_df["model"] == model_code]
     if m_df.empty:
         raise PipelineInfraError(
-            f"No benchmark rows found for model='{model_code}' with protocol='contract' "
-            f"in '{BENCHMARK_CSV_PATH}'."
+            f"No benchmark rows found for model='{model_code}' with protocol='{protocol}' "
+            f"in '{source_path}'."
         )
 
     means = m_df.mean(numeric_only=True).to_dict()
@@ -229,7 +303,9 @@ def _extract_benchmark_metrics(df: pd.DataFrame, model_code: str) -> dict[str, f
         "mcc": "mcc",
         "brier": "brier_score",
         "brier_score": "brier_score",
+        "ece": "ece",
         "fit_sec": "fit_sec",
+        "train_seconds": "train_seconds",
         "predict_ms_per_row": "predict_ms_per_row",
     }
     for src_col, dst_metric in metric_map.items():
@@ -248,13 +324,17 @@ def _extract_benchmark_metrics(df: pd.DataFrame, model_code: str) -> dict[str, f
     missing = [col for col in required_benchmark_cols if col not in metrics]
     if missing:
         raise PipelineInfraError(
-            f"Benchmark model '{model_code}' in '{BENCHMARK_CSV_PATH}' is missing "
+            f"Benchmark model '{model_code}' in '{source_path}' is missing "
             f"required finite metric columns: {missing}."
         )
     return metrics
 
 
-def _extract_champion_metrics(cfg_dict: dict[str, object]) -> dict[str, float]:
+def _extract_champion_metrics(
+    cfg_dict: dict[str, object],
+    *,
+    source_path: Path = UNCERTAINTY_JSON_PATH,
+) -> dict[str, float]:
     """Strictly extract verified Champion metrics from `uncertainty_config.json`.
 
     Raises `PipelineInfraError` if `metrics_summary` or any mandatory metric is
@@ -263,7 +343,7 @@ def _extract_champion_metrics(cfg_dict: dict[str, object]) -> dict[str, float]:
     summary = cfg_dict.get("metrics_summary")
     if not isinstance(summary, dict):
         raise PipelineInfraError(
-            f"'{UNCERTAINTY_JSON_PATH}' is missing a valid 'metrics_summary' object."
+            f"'{source_path}' is missing a valid 'metrics_summary' object."
         )
 
     missing = [
@@ -273,7 +353,7 @@ def _extract_champion_metrics(cfg_dict: dict[str, object]) -> dict[str, float]:
     ]
     if missing:
         raise PipelineInfraError(
-            f"'{UNCERTAINTY_JSON_PATH}' metrics_summary is missing required finite numeric "
+            f"'{source_path}' metrics_summary is missing required finite numeric "
             f"metrics: {missing}. Refusing to fabricate or fallback metrics."
         )
 
@@ -285,7 +365,7 @@ def _extract_champion_metrics(cfg_dict: dict[str, object]) -> dict[str, float]:
     ]
     if invalid_extra:
         raise PipelineInfraError(
-            f"'{UNCERTAINTY_JSON_PATH}' metrics_summary contains invalid boolean or "
+            f"'{source_path}' metrics_summary contains invalid boolean or "
             f"non-finite metric values for keys: {invalid_extra}."
         )
 
@@ -294,57 +374,90 @@ def _extract_champion_metrics(cfg_dict: dict[str, object]) -> dict[str, float]:
 
 def populate(
     tracking_uri: str | None = None,
-    local_model_path: Path = LOCAL_MODEL_PATH,
+    local_model_path: Path | None = None,
     reset: bool = False,
+    *,
+    family: str | ModelFamilySpec = DEFAULT_MODEL_FAMILY,
 ) -> None:
     """Populate benchmark runs and register the `@candidate` champion model in MLflow."""
+    spec = get_model_family(family)
+    contract = load_family_contract(spec)
+
+    if spec.benchmark_csv_path is None:
+        raise PipelineInfraError(
+            f"Benchmark CSV path is not configured yet for model family '{spec.name}'. "
+            "Wait for Role 4 to deliver the training package artifacts before seeding MLflow."
+        )
+    if spec.statistics_json_path is None:
+        raise PipelineInfraError(
+            f"Statistical validation artifact path is not configured yet for model family '{spec.name}'. "
+            "Wait for Role 4 to deliver the training package artifacts before seeding MLflow."
+        )
+
+    benchmark_csv_path = spec.benchmark_csv_path
+    uncertainty_json_path = spec.uncertainty_json_path
+    statistics_json_path = spec.statistics_json_path
+
     for required_file in (
-        BENCHMARK_CSV_PATH,
-        UNCERTAINTY_JSON_PATH,
-        STATISTICS_JSON_PATH,
+        benchmark_csv_path,
+        uncertainty_json_path,
+        statistics_json_path,
     ):
         if not required_file.exists():
             raise PipelineInfraError(
-                f"Required training artifact not found: '{required_file}'."
+                f"Required training artifact not found for family '{spec.name}': '{required_file}'."
             )
 
     # Validate the real trained model and artifacts BEFORE modifying MLflow state
     pipeline = load_champion_pipeline(
         local_model_path=local_model_path,
-        expected_config_path=UNCERTAINTY_JSON_PATH,
+        expected_config_path=uncertainty_json_path,
+        family=spec,
     )
     try:
-        df = pd.read_csv(BENCHMARK_CSV_PATH)
+        df = pd.read_csv(benchmark_csv_path)
     except Exception as exc:
         raise PipelineInfraError(
-            f"Failed to parse benchmark CSV '{BENCHMARK_CSV_PATH}': {exc}"
+            f"Failed to parse benchmark CSV '{benchmark_csv_path}': {exc}"
         ) from exc
 
     benchmark_runs_metrics = {
-        model_name: _extract_benchmark_metrics(df, model_name)
+        model_name: _extract_benchmark_metrics(
+            df,
+            model_name,
+            source_path=benchmark_csv_path,
+            protocol=spec.benchmark_protocol,
+        )
         for model_name in ("lr", "rf", "svm", "mlp")
     }
-    _extract_benchmark_metrics(df, "xgb")
+    _extract_benchmark_metrics(
+        df,
+        "xgb",
+        source_path=benchmark_csv_path,
+        protocol=spec.benchmark_protocol,
+    )
 
     try:
-        cfg_dict = json.loads(UNCERTAINTY_JSON_PATH.read_text(encoding="utf-8"))
+        cfg_dict = json.loads(uncertainty_json_path.read_text(encoding="utf-8"))
         if not isinstance(cfg_dict, dict):
             raise TypeError("Top-level JSON value must be an object.")
-        uncertainty_config = UncertaintyConfig.from_dict(cfg_dict)
-        cfg_sha256 = compute_uncertainty_sha256(uncertainty_config)
+        uncertainty_config = contract.parse_uncertainty_config(cfg_dict)
+        cfg_sha256 = contract.compute_uncertainty_sha256(uncertainty_config)
     except PipelineInfraError:
         raise
     except Exception as exc:
         raise PipelineInfraError(
-            f"Invalid uncertainty configuration at '{UNCERTAINTY_JSON_PATH}': {exc}"
+            f"Invalid uncertainty configuration at '{uncertainty_json_path}': {exc}"
         ) from exc
 
-    champion_metrics = _extract_champion_metrics(cfg_dict)
+    champion_metrics = _extract_champion_metrics(
+        cfg_dict, source_path=uncertainty_json_path
+    )
 
     dataset_version = cfg_dict.get("dataset_version")
     if not isinstance(dataset_version, str) or not dataset_version.strip():
         raise PipelineInfraError(
-            f"'{UNCERTAINTY_JSON_PATH}' is missing required non-empty 'dataset_version'."
+            f"'{uncertainty_json_path}' is missing required non-empty 'dataset_version'."
         )
 
     try:
@@ -352,15 +465,13 @@ def populate(
         mlflow.set_tracking_uri(resolved_uri)
         client = MlflowClient(tracking_uri=resolved_uri)
 
-        exp = client.get_experiment_by_name(DEFAULT_EXPERIMENT_NAME)
+        exp = client.get_experiment_by_name(spec.experiment_name)
         if exp is None:
-            exp_id = client.create_experiment(DEFAULT_EXPERIMENT_NAME)
-            print(f"Created experiment '{DEFAULT_EXPERIMENT_NAME}' (ID: {exp_id})")
+            exp_id = client.create_experiment(spec.experiment_name)
+            print(f"Created experiment '{spec.experiment_name}' (ID: {exp_id})")
         else:
             exp_id = exp.experiment_id
-            print(
-                f"Using existing experiment '{DEFAULT_EXPERIMENT_NAME}' (ID: {exp_id})"
-            )
+            print(f"Using existing experiment '{spec.experiment_name}' (ID: {exp_id})")
             if reset:
                 protected_run_ids: set[str] = set()
                 for alias in (
@@ -370,9 +481,7 @@ def populate(
                     PREVIOUS_ALIAS,
                 ):
                     try:
-                        mv = client.get_model_version_by_alias(
-                            REGISTERED_MODEL_NAME, alias
-                        )
+                        mv = client.get_model_version_by_alias(spec.model_name, alias)
                         if mv and mv.run_id:
                             protected_run_ids.add(str(mv.run_id))
                     except Exception:  # noqa: BLE001, S110
@@ -385,19 +494,19 @@ def populate(
                         except Exception:  # noqa: BLE001, S110
                             pass
 
-        # 1. Log benchmark runs from benchmark_runs.csv
+        # 1. Log benchmark runs from benchmark CSV
         for model_name, mean_metrics in benchmark_runs_metrics.items():
             with mlflow.start_run(
                 experiment_id=exp_id, run_name=f"benchmark-{model_name}"
             ):
                 mlflow.log_param("algorithm", model_name)
-                mlflow.log_param("protocol", "contract")
+                mlflow.log_param("protocol", spec.benchmark_protocol)
                 mlflow.log_param("model_family", "benchmark_evaluation")
                 for k, v in mean_metrics.items():
                     mlflow.log_metric(k, float(v))
             print(f"Logged benchmark run for algorithm: {model_name}")
 
-        # 2. Log the real PaySim-trained Champion XGBoost model and contract artifacts
+        # 2. Log the real trained Champion model and contract artifacts
         classifier = pipeline.named_steps["classifier"]
         model_seed = classifier.get_params().get("random_state")
         if model_seed is None:
@@ -407,17 +516,23 @@ def populate(
 
         champion_tags = {
             "algorithm": str(uncertainty_config.algorithm),
-            DATA_SOURCE_TAG: dataset_version,
-            UNCERTAINTY_SHA256_TAG: cfg_sha256,
+            DATA_SOURCE_TAG: spec.data_source,
+            contract.uncertainty_sha256_tag: cfg_sha256,
             "dataset_version": dataset_version,
             "git_sha": get_git_sha(),
             "seed": str(model_seed),
             "conformal_method": str(uncertainty_config.method),
-            "confidence_level": str(uncertainty_config.confidence_level),
+            "confidence_level": (
+                "null"
+                if uncertainty_config.confidence_level is None
+                else str(uncertainty_config.confidence_level)
+            ),
         }
+        if spec.model_family_tag_value:
+            champion_tags["model_family"] = spec.model_family_tag_value
 
         with mlflow.start_run(
-            experiment_id=exp_id, run_name="champion-xgboost-candidate"
+            experiment_id=exp_id, run_name=spec.champion_run_name
         ) as run:
             run_id = run.info.run_id
             for k, v in champion_tags.items():
@@ -425,8 +540,16 @@ def populate(
             for k, v in champion_metrics.items():
                 mlflow.log_metric(k, float(v))
 
-            mlflow.log_artifact(str(UNCERTAINTY_JSON_PATH), artifact_path="")
-            mlflow.log_artifact(str(STATISTICS_JSON_PATH), artifact_path="")
+            mlflow.log_artifact(str(uncertainty_json_path), artifact_path="")
+            if statistics_json_path.name == contract.statistical_validation_artifact:
+                mlflow.log_artifact(str(statistics_json_path), artifact_path="")
+            else:
+                with tempfile.TemporaryDirectory(prefix="mlflow_stat_") as stat_dir:
+                    canonical_stat_path = (
+                        Path(stat_dir) / contract.statistical_validation_artifact
+                    )
+                    canonical_stat_path.write_bytes(statistics_json_path.read_bytes())
+                    mlflow.log_artifact(str(canonical_stat_path), artifact_path="")
 
             # Save and upload model directory compatible with MLflow 3.19.0 server
             with tempfile.TemporaryDirectory(prefix="mlflow_model_") as tmp_dir:
@@ -436,29 +559,31 @@ def populate(
                     path=model_dir,
                     serialization_format="cloudpickle",
                 )
-                mlflow.log_artifacts(model_dir, artifact_path=MODEL_ARTIFACT_PATH)
+                mlflow.log_artifacts(
+                    model_dir, artifact_path=contract.model_artifact_path
+                )
 
         # 3. Register model version in MLflow Model Registry under @candidate
         try:
-            client.create_registered_model(REGISTERED_MODEL_NAME)
+            client.create_registered_model(spec.model_name)
         except Exception:  # noqa: BLE001, S110
             pass
 
         mv = client.create_model_version(
-            name=REGISTERED_MODEL_NAME,
-            source=f"{run.info.artifact_uri}/{MODEL_ARTIFACT_PATH}",
+            name=spec.model_name,
+            source=f"{run.info.artifact_uri}/{contract.model_artifact_path}",
             run_id=run_id,
         )
         version = str(mv.version)
 
         client.set_registered_model_alias(
-            name=REGISTERED_MODEL_NAME,
+            name=spec.model_name,
             alias=CANDIDATE_ALIAS,
             version=version,
         )
         print(
-            f"SUCCESS: Champion XGBoost registered under '{REGISTERED_MODEL_NAME}' "
-            f"v{version} with alias @{CANDIDATE_ALIAS} (Run ID: {run_id})"
+            f"SUCCESS: Champion model registered under '{spec.model_name}' "
+            f"v{version} with alias @{CANDIDATE_ALIAS} (family: {spec.name}, Run ID: {run_id})"
         )
     except PipelineInfraError:
         raise
@@ -471,14 +596,20 @@ def populate(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--model-family",
+        choices=tuple(MODEL_FAMILIES.keys()),
+        default=DEFAULT_MODEL_FAMILY,
+        help=f"Model family to seed (default: {DEFAULT_MODEL_FAMILY})",
+    )
+    parser.add_argument(
         "--tracking-uri",
         default=None,
         help="MLflow tracking URI override (defaults to MLFLOW_TRACKING_URI or .env)",
     )
     parser.add_argument(
         "--model-path",
-        default=str(LOCAL_MODEL_PATH),
-        help="Path to the real trained final_contract_model.joblib artifact",
+        default=None,
+        help="Optional override path to the real trained .joblib artifact",
     )
     parser.add_argument(
         "--reset",
@@ -490,8 +621,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         populate(
             tracking_uri=args.tracking_uri,
-            local_model_path=Path(args.model_path),
+            local_model_path=Path(args.model_path) if args.model_path else None,
             reset=args.reset,
+            family=args.model_family,
         )
         return EXIT_SUCCESS
     except Exception as exc:  # noqa: BLE001

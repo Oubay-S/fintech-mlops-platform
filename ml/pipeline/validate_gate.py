@@ -14,25 +14,31 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from ml.common.artifact_contract import UNCERTAINTY_CONFIG_ARTIFACT
-
 from .conformal_eval import ConformalEvalResult, verify_conformal_artifact_and_coverage
 from .mlflow_config import (
     CANDIDATE_ALIAS,
+    DATA_SOURCE_TAG,
+    DEFAULT_MODEL_FAMILY,
     EXIT_GATE_FAILURE,
     EXIT_INFRA_ERROR,
     EXIT_SUCCESS,
+    MODEL_FAMILIES,
     GateThresholds,
+    ModelFamilySpec,
     PipelineInfraError,
     download_json_artifact,
+    get_model_family,
     load_gate_thresholds,
     resolve_target_run,
     resolve_tracking_uri,
+    validate_no_cross_family_override,
 )
+from .model_families import load_family_contract
 
 
 @dataclass(frozen=True)
@@ -109,11 +115,21 @@ def validate_statistical_artifact(
             f"'{thresholds.statistical_artifact_name}' does not contain 'friedman_p' or 'findings'."
         )
 
-    if friedman_p >= thresholds.max_friedman_p_value:
+    if not math.isfinite(friedman_p):
+        failures.append(
+            f"Statistical test failed: Friedman p-value is non-finite ({friedman_p!r})."
+        )
+    elif friedman_p >= thresholds.max_friedman_p_value:
         failures.append(
             f"Statistical test failed: Friedman p-value ({friedman_p:.6g}) >= "
             f"threshold ({thresholds.max_friedman_p_value}). Null hypothesis not rejected."
         )
+
+    if min_holm_p is not None and not math.isfinite(min_holm_p):
+        failures.append(
+            f"Statistical test failed: Holm p-value is non-finite ({min_holm_p!r})."
+        )
+        holm_significant = False
 
     if thresholds.require_wilcoxon_holm_superiority and not holm_significant:
         failures.append(
@@ -137,9 +153,16 @@ def evaluate_run_against_gate(
     alias: str | None = None,
     run_id: str | None = None,
     thresholds: GateThresholds | None = None,
+    family: str | ModelFamilySpec = DEFAULT_MODEL_FAMILY,
 ) -> GateValidationReport:
     """Inspect an MLflow run directly and validate all MLOps Quality Gate criteria."""
-    cfg = thresholds or load_gate_thresholds()
+    spec = get_model_family(family)
+    contract = load_family_contract(spec)
+    cfg = thresholds or load_gate_thresholds(family=spec)
+    validate_no_cross_family_override(
+        family=spec, model_name=model_name, thresholds=cfg
+    )
+
     target = resolve_target_run(
         tracking_uri=tracking_uri,
         model_name=model_name or cfg.model_name,
@@ -156,11 +179,22 @@ def evaluate_run_against_gate(
         if not tags.get(req_tag, "").strip():
             failures.append(f"Missing required MLflow run tag: '{req_tag}'.")
 
+    data_source = tags.get(DATA_SOURCE_TAG, "").strip().lower()
+    if (
+        data_source
+        and data_source not in cfg.forbidden_production_data_sources
+        and data_source != spec.data_source
+    ):
+        failures.append(
+            f"Run '{target.run_id}' has {DATA_SOURCE_TAG}='{data_source}', "
+            f"which does not match model family '{spec.name}' (expected '{spec.data_source}')."
+        )
+
     # 2. Download & verify uncertainty_config.json + conformal coverage & review budget
     raw_uncertainty, raw_uncertainty_bytes = download_json_artifact(
         tracking_uri=tracking_uri,
         run_id=target.run_id,
-        artifact_path=UNCERTAINTY_CONFIG_ARTIFACT,
+        artifact_path=contract.uncertainty_config_artifact,
     )
     conformal_res: ConformalEvalResult = verify_conformal_artifact_and_coverage(
         run_id=target.run_id,
@@ -169,19 +203,21 @@ def evaluate_run_against_gate(
         raw_config=raw_uncertainty,
         raw_bytes=raw_uncertainty_bytes,
         thresholds=cfg,
+        family=spec,
     )
     failures.extend(conformal_res.failures)
 
-    # Merge metrics from uncertainty_config.metrics_summary as fallback if not top-level
-    summary_metrics = raw_uncertainty.get("metrics_summary", {})
-    if isinstance(summary_metrics, dict):
-        for k, v in summary_metrics.items():
-            if (
-                k not in metrics
-                and isinstance(v, (int, float))
-                and not isinstance(v, bool)
-            ):
-                metrics[str(k)] = float(v)
+    # PaySim permits merging metrics_summary if absent at top level; IEEE requires top-level MLflow metrics.
+    if spec.allow_uncertainty_metrics_fallback:
+        summary_metrics = raw_uncertainty.get("metrics_summary", {})
+        if isinstance(summary_metrics, dict):
+            for k, v in summary_metrics.items():
+                if (
+                    k not in metrics
+                    and isinstance(v, (int, float))
+                    and not isinstance(v, bool)
+                ):
+                    metrics[str(k)] = float(v)
 
     # 3. Scalar performance & latency budget checks
     min_checks = (
@@ -192,9 +228,9 @@ def evaluate_run_against_gate(
     )
     for metric_name, min_val in min_checks:
         val = metrics.get(metric_name)
-        if val is None:
+        if val is None or not math.isfinite(val):
             failures.append(
-                f"Missing required metric '{metric_name}' on run '{target.run_id}'."
+                f"Missing or non-finite required metric '{metric_name}' on run '{target.run_id}'."
             )
         elif val < min_val:
             failures.append(
@@ -202,9 +238,9 @@ def evaluate_run_against_gate(
             )
 
     brier = metrics.get("brier_score")
-    if brier is None:
+    if brier is None or not math.isfinite(brier):
         failures.append(
-            f"Missing required metric 'brier_score' on run '{target.run_id}'."
+            f"Missing or non-finite required metric 'brier_score' on run '{target.run_id}'."
         )
     elif brier > cfg.max_brier_score:
         failures.append(
@@ -212,9 +248,9 @@ def evaluate_run_against_gate(
         )
 
     p95_ms = metrics.get("inference_p95_ms")
-    if p95_ms is None:
+    if p95_ms is None or not math.isfinite(p95_ms):
         failures.append(
-            f"Missing required metric 'inference_p95_ms' on run '{target.run_id}'."
+            f"Missing or non-finite required metric 'inference_p95_ms' on run '{target.run_id}'."
         )
     elif p95_ms >= cfg.max_inference_p95_ms:
         failures.append(
@@ -263,6 +299,12 @@ def evaluate_run_against_gate(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--model-family",
+        choices=tuple(MODEL_FAMILIES.keys()),
+        default=DEFAULT_MODEL_FAMILY,
+        help=f"Model family to validate (default: {DEFAULT_MODEL_FAMILY})",
+    )
+    parser.add_argument(
         "--alias",
         default=None,
         help="Model Registry alias to inspect (defaults to 'candidate' if --run-id is not given)",
@@ -277,12 +319,18 @@ def main(argv: list[str] | None = None) -> int:
         "--tracking-uri", default=None, help="MLflow tracking URI override"
     )
     parser.add_argument(
-        "--thresholds", default=None, help="Path to gate_thresholds.yaml"
+        "--thresholds", default=None, help="Path to gate thresholds YAML"
     )
     args = parser.parse_args(argv)
 
     try:
-        thresholds = load_gate_thresholds(args.thresholds)
+        spec = get_model_family(args.model_family)
+        validate_no_cross_family_override(
+            family=spec,
+            model_name=args.model_name,
+            thresholds_path=args.thresholds,
+        )
+        thresholds = load_gate_thresholds(args.thresholds, family=spec)
         tracking_uri = resolve_tracking_uri(args.tracking_uri)
         alias = args.alias if (args.alias or args.run_id) else CANDIDATE_ALIAS
         report = evaluate_run_against_gate(
@@ -291,6 +339,7 @@ def main(argv: list[str] | None = None) -> int:
             alias=alias,
             run_id=args.run_id,
             thresholds=thresholds,
+            family=spec,
         )
         print(json.dumps(report.to_dict(), indent=2))
         return report.exit_code

@@ -13,31 +13,33 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import numpy as np
 
-from ml.common.artifact_contract import (
-    UNCERTAINTY_CONFIG_ARTIFACT,
-    UNCERTAINTY_SHA256_TAG,
-    UncertaintyConfigContract,
-    verify_uncertainty_sha256,
-)
+from ml.common.artifact_contract import UncertaintyConfigContract
 
 from .mlflow_config import (
     CANDIDATE_ALIAS,
+    DEFAULT_MODEL_FAMILY,
     EXIT_GATE_FAILURE,
     EXIT_INFRA_ERROR,
     EXIT_SUCCESS,
+    MODEL_FAMILIES,
     GateThresholds,
+    ModelFamilySpec,
     PipelineInfraError,
     download_json_artifact,
+    get_model_family,
     load_gate_thresholds,
     resolve_target_run,
     resolve_tracking_uri,
+    validate_no_cross_family_override,
 )
+from .model_families import load_family_contract
 
 
 @dataclass(frozen=True)
@@ -47,8 +49,8 @@ class ConformalEvalResult:
     passed: bool
     run_id: str
     method: str
-    confidence_level: float
-    min_required_coverage: float
+    confidence_level: float | None
+    min_required_coverage: float | None
     q_hat_fraud: float
     q_hat_legit: float
     coverage_legit: float | None
@@ -109,82 +111,109 @@ def verify_conformal_artifact_and_coverage(
     raw_config: dict[str, Any],
     raw_bytes: bytes,
     thresholds: GateThresholds,
+    family: str | ModelFamilySpec = DEFAULT_MODEL_FAMILY,
 ) -> ConformalEvalResult:
     """Validate `uncertainty_config.json` integrity, SHA-256 coupling, coverage, and review budget."""
+    spec = get_model_family(family)
+    contract = load_family_contract(spec)
+
     try:
-        config = UncertaintyConfigContract.from_dict(raw_config)
+        config = contract.parse_uncertainty_config(raw_config)
+        computed_sha = contract.compute_uncertainty_sha256(config)
     except Exception as exc:
         raise PipelineInfraError(
-            f"Malformed uncertainty_config.json in run '{run_id}': {exc}"
+            f"Malformed {contract.uncertainty_config_artifact} for family '{spec.name}' "
+            f"in run '{run_id}': {exc}"
         ) from exc
 
     failures: list[str] = []
 
-    # 1. Verify atomic SHA-256 coupling with the run tag
-    expected_sha256 = run_tags.get(UNCERTAINTY_SHA256_TAG, "").strip()
+    # 1. Verify atomic SHA-256 coupling with the run tag (mandatory for every family)
+    expected_sha256 = run_tags.get(contract.uncertainty_sha256_tag, "").strip()
     sha256_ok = False
     if not expected_sha256:
         failures.append(
-            f"Missing required atomic tag '{UNCERTAINTY_SHA256_TAG}' on MLflow run '{run_id}'."
+            f"Missing required atomic tag '{contract.uncertainty_sha256_tag}' on MLflow run '{run_id}'."
         )
     else:
-        sha256_ok = verify_uncertainty_sha256(
-            expected_sha256=expected_sha256,
-            config=config,
-            raw_bytes=raw_bytes,
-            raw_dict=raw_config,
+        sha256_ok = bool(
+            contract.verify_uncertainty_sha256(
+                expected_sha256=expected_sha256,
+                config=config,
+                raw_bytes=raw_bytes,
+                raw_dict=raw_config,
+            )
         )
         if not sha256_ok:
             failures.append(
-                f"SHA-256 mismatch for '{UNCERTAINTY_CONFIG_ARTIFACT}': tag {expected_sha256} "
-                f"does not match artifact digest {config.sha256()}."
+                f"SHA-256 mismatch for '{contract.uncertainty_config_artifact}': tag {expected_sha256} "
+                f"does not match artifact digest {computed_sha}."
             )
 
-    # 2. Extract empirical coverage and review rate from run metrics or config.metrics_summary
-    summary = config.metrics_summary
-    cov_legit = run_metrics.get("coverage_legit", summary.get("coverage_legit"))
-    cov_fraud = run_metrics.get("coverage_fraud", summary.get("coverage_fraud"))
+    def _finite_metric(val: Any) -> float | None:
+        if val is None or isinstance(val, bool) or not isinstance(val, (int, float)):
+            return None
+        fval = float(val)
+        return fval if math.isfinite(fval) else None
 
-    review_rate = run_metrics.get(
-        "expected_review_rate",
-        run_metrics.get(
-            "human_review_rate_transfer_cashout",
-            summary.get("expected_review_rate"),
-        ),
-    )
+    # 2. Extract empirical coverage and review rate (PaySim permits legacy fallback; IEEE is strict)
+    summary = getattr(config, "metrics_summary", {})
+    if not isinstance(summary, dict):
+        summary = {}
 
-    min_required_cov = float(
-        config.confidence_level - thresholds.finite_sample_tolerance
-    )
+    if spec.allow_uncertainty_metrics_fallback:
+        cov_legit = _finite_metric(
+            run_metrics.get("coverage_legit", summary.get("coverage_legit"))
+        )
+        cov_fraud = _finite_metric(
+            run_metrics.get("coverage_fraud", summary.get("coverage_fraud"))
+        )
+        review_raw = run_metrics.get("expected_review_rate")
+        if review_raw is None and spec.allow_legacy_review_metric_alias:
+            review_raw = run_metrics.get("human_review_rate_transfer_cashout")
+        if review_raw is None:
+            review_raw = summary.get("expected_review_rate")
+        review_rate = _finite_metric(review_raw)
+    else:
+        cov_legit = _finite_metric(run_metrics.get("coverage_legit"))
+        cov_fraud = _finite_metric(run_metrics.get("coverage_fraud"))
+        review_rate = _finite_metric(run_metrics.get("expected_review_rate"))
 
+    min_required_cov: float | None = None
     if thresholds.require_empirical_coverage:
-        if cov_legit is None:
+        if config.confidence_level is None:
             failures.append(
-                "Missing empirical 'coverage_legit' in MLflow metrics and uncertainty_config.json."
+                f"Missing 'confidence_level' for run '{run_id}' while require_empirical_coverage is true."
             )
-        elif float(cov_legit) < min_required_cov:
-            failures.append(
-                f"Empirical coverage_legit ({float(cov_legit):.4f}) is below required target "
-                f"({min_required_cov:.4f} for confidence_level={config.confidence_level})."
+        else:
+            min_required_cov = float(
+                config.confidence_level - thresholds.finite_sample_tolerance
             )
+            if cov_legit is None:
+                failures.append(
+                    f"Missing empirical finite 'coverage_legit' for run '{run_id}'."
+                )
+            elif cov_legit < min_required_cov:
+                failures.append(
+                    f"Empirical coverage_legit ({cov_legit:.4f}) is below required target "
+                    f"({min_required_cov:.4f} for confidence_level={config.confidence_level})."
+                )
 
-        if cov_fraud is None:
-            failures.append(
-                "Missing empirical 'coverage_fraud' in MLflow metrics and uncertainty_config.json."
-            )
-        elif float(cov_fraud) < min_required_cov:
-            failures.append(
-                f"Empirical coverage_fraud ({float(cov_fraud):.4f}) is below required target "
-                f"({min_required_cov:.4f} for confidence_level={config.confidence_level})."
-            )
+            if cov_fraud is None:
+                failures.append(
+                    f"Missing empirical finite 'coverage_fraud' for run '{run_id}'."
+                )
+            elif cov_fraud < min_required_cov:
+                failures.append(
+                    f"Empirical coverage_fraud ({cov_fraud:.4f}) is below required target "
+                    f"({min_required_cov:.4f} for confidence_level={config.confidence_level})."
+                )
 
     if review_rate is None:
-        failures.append(
-            "Missing 'expected_review_rate' in MLflow metrics and uncertainty_config.json."
-        )
+        failures.append(f"Missing finite 'expected_review_rate' for run '{run_id}'.")
         resolved_review = -1.0
     else:
-        resolved_review = float(review_rate)
+        resolved_review = review_rate
         if resolved_review > thresholds.max_expected_review_rate:
             failures.append(
                 f"Operational review rate ({resolved_review:.4f}) exceeds maximum budget "
@@ -199,8 +228,8 @@ def verify_conformal_artifact_and_coverage(
         min_required_coverage=min_required_cov,
         q_hat_fraud=config.q_hat_fraud,
         q_hat_legit=config.q_hat_legit,
-        coverage_legit=float(cov_legit) if cov_legit is not None else None,
-        coverage_fraud=float(cov_fraud) if cov_fraud is not None else None,
+        coverage_legit=cov_legit,
+        coverage_fraud=cov_fraud,
         expected_review_rate=resolved_review,
         max_expected_review_rate=thresholds.max_expected_review_rate,
         sha256_verified=sha256_ok,
@@ -210,6 +239,12 @@ def verify_conformal_artifact_and_coverage(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--model-family",
+        choices=tuple(MODEL_FAMILIES.keys()),
+        default=DEFAULT_MODEL_FAMILY,
+        help=f"Model family to verify (default: {DEFAULT_MODEL_FAMILY})",
+    )
     parser.add_argument(
         "--alias", default=None, help="Model Registry alias (e.g. candidate)"
     )
@@ -221,12 +256,19 @@ def main(argv: list[str] | None = None) -> int:
         "--tracking-uri", default=None, help="MLflow tracking URI override"
     )
     parser.add_argument(
-        "--thresholds", default=None, help="Path to gate_thresholds.yaml"
+        "--thresholds", default=None, help="Path to gate thresholds YAML"
     )
     args = parser.parse_args(argv)
 
     try:
-        thresholds = load_gate_thresholds(args.thresholds)
+        spec = get_model_family(args.model_family)
+        contract = load_family_contract(spec)
+        validate_no_cross_family_override(
+            family=spec,
+            model_name=args.model_name,
+            thresholds_path=args.thresholds,
+        )
+        thresholds = load_gate_thresholds(args.thresholds, family=spec)
         tracking_uri = resolve_tracking_uri(args.tracking_uri)
         alias = args.alias if (args.alias or args.run_id) else CANDIDATE_ALIAS
         target = resolve_target_run(
@@ -238,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
         raw_config, raw_bytes = download_json_artifact(
             tracking_uri=tracking_uri,
             run_id=target.run_id,
-            artifact_path=UNCERTAINTY_CONFIG_ARTIFACT,
+            artifact_path=contract.uncertainty_config_artifact,
         )
         result = verify_conformal_artifact_and_coverage(
             run_id=target.run_id,
@@ -247,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
             raw_config=raw_config,
             raw_bytes=raw_bytes,
             thresholds=thresholds,
+            family=spec,
         )
         print(json.dumps(result.to_dict(), indent=2))
         return EXIT_SUCCESS if result.passed else EXIT_GATE_FAILURE
