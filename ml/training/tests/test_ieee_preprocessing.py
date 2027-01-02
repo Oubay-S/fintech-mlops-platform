@@ -6,11 +6,13 @@ import pandas as pd
 import pytest
 
 from ml.ieee.preprocessing import (
+    FEATURE_SETS,
     add_point_in_time_history,
     build_ieee_features,
     build_ieee_preprocessor,
     contract_frame_from_request,
     entity_disjoint_split_ieee,
+    temporal_feature_splits,
     temporal_split_ieee,
 )
 from ml.ieee.schema import (
@@ -259,3 +261,54 @@ def test_temporal_and_entity_disjoint_splits() -> None:
     train, unseen = entity_disjoint_split_ieee(df, test_frac=0.2, random_state=42)
     assert set(train["card1"]) & set(unseen["card1"]) == set()
     assert len(train) + len(unseen) == len(df)
+
+def test_temporal_feature_splits_preserve_cross_split_history() -> None:
+    rows = []
+    for i in range(10):
+        rows.append(
+            {
+                "TransactionID": i,
+                "isFraud": 1 if i == 9 else 0,
+                "TransactionDT": i * 100.0,
+                "TransactionAmt": 10.0 + i,
+                "ProductCD": "W",
+                "card1": 1 if i < 9 else 2,
+                "card4": "visa",
+                "card6": "credit",
+                "addr1": 299,
+                "addr2": 87,
+                "P_emaildomain": "gmail.com",
+                "DeviceType": "desktop",
+                "DeviceInfo": "Windows",
+            }
+        )
+    df = pd.DataFrame(rows)
+    (fit_X, fit_y), (cal_X, cal_y), (test_X, test_y) = temporal_feature_splits(
+        df, fit_frac=0.6, cal_frac=0.2
+    )
+    assert len(fit_X) == 6 and len(cal_X) == 2 and len(test_X) == 2
+    assert len(fit_y) == 6 and len(cal_y) == 2 and len(test_y) == 2
+    # The test row with card1=1? card1=2 at i=9 has no prior card1=2 -> cold start;
+    # cal row i=7/8 with card1=1 must retain history from fit rows (6 prior rows).
+    assert test_X.loc[1, "buyer_tx_count"] == 0
+    assert int(cal_X["buyer_tx_count"].iloc[0]) == 6
+
+
+def test_v3_core_preprocessor_subset() -> None:
+    assert "card_network" not in FEATURE_SETS["v3_core"]
+    assert "card_network" in FEATURE_SETS["v3_optional"]
+    train_features = build_ieee_features_safe()
+    core = build_ieee_preprocessor("v3_core")
+    transformed = core.fit_transform(train_features)
+    assert transformed.shape[0] == len(train_features)
+    assert transformed.shape[1] > 0
+    optional = build_ieee_preprocessor("v3_optional")
+    transformed_optional = optional.fit_transform(train_features)
+    assert transformed_optional.shape[1] >= transformed.shape[1]
+    with pytest.raises(ValueError, match="Unknown feature_set"):
+        build_ieee_preprocessor("nope")
+
+
+def build_ieee_features_safe() -> pd.DataFrame:
+    return build_ieee_features(_training_frame())
+

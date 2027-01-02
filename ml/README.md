@@ -128,6 +128,7 @@ This branch adds the separate IEEE-CIS e-commerce checkout model (`ECOM_PAYMENT`
 - Data: raw IEEE-CIS CSVs live outside the repo (`../ieee-fraud-detection/` by default; override with `IEEE_RAW_DIR`). Parquet caches are git-ignored under `ml/data/ieee/` (`IEEE_CACHE_DIR` override).
 - Modules: `ml/ieee/schema.py` (contract/derived/forbidden features, mappings), `ml/ieee/preprocessing.py` (raw→contract mapping, strict point-in-time `card1` history, temporal/entity-disjoint splits, deterministic preprocessor), `ml/ieee/artifact_contract.py` (`IeeeUncertaintyConfig`, model family `IEEE_CIS`, prediction sets), `ml/ieee/data.py` (cache/loader).
 - P1/P2 artifacts: `ml/training/docs/ieee_eda_report.md`, `ml/training/results/ieee_eda_summary.json`, `ml/training/docs/figures/ieee_*.png`, interactive notebook `ml/training/eda/01_ieee_eda.ipynb`, and tests `ml/training/tests/test_ieee_*.py`.
+- P3 artifacts: `ml/training/docs/ieee_baseline_report.md`, `ml/training/results/ieee_baseline_metrics.json`, `ml/training/docs/figures/ieee_baseline_*.png` (LR + HistGB + XGB; `v3_core` vs `v3_optional`; cold-start/non-US slices).
 
 Commands (from repo root, using `ml/.venv`):
 
@@ -137,6 +138,9 @@ python -m ml.training.scripts.build_ieee_cache
 
 # regenerate IEEE EDA report + summary + figures
 python -m ml.training.scripts.run_ieee_eda
+
+# P3 baseline (LR/HistGB/XGB, v3_core vs v3_optional, slices)
+python -m ml.training.scripts.run_ieee_baseline
 
 # IEEE tests + full ML suite
 pytest ml/training/tests/test_ieee_*.py -q

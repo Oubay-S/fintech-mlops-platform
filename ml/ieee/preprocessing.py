@@ -479,6 +479,19 @@ LOW_CARDINALITY_FEATURES = [
 
 FREQUENCY_FEATURES = ["billing_email_domain", "billing_region"]
 
+# Approved v3 ablation sets: v3_core excludes the four optional enrichment
+# fields; v3_optional is the full served feature set.
+OPTIONAL_ENRICHMENT_FEATURES = [
+    "card_network",
+    "card_type",
+    "billing_region",
+    "device_info",
+]
+FEATURE_SETS = {
+    "v3_core": [c for c in FEATURE_COLUMNS if c not in OPTIONAL_ENRICHMENT_FEATURES],
+    "v3_optional": list(FEATURE_COLUMNS),
+}
+
 
 class FrequencyEncoder(BaseEstimator, TransformerMixin):
     """Fit-split frequency encoding with 0.0 for unseen/missing categories."""
@@ -516,8 +529,25 @@ class FrequencyEncoder(BaseEstimator, TransformerMixin):
         return np.asarray([f"{col}_frequency" for col in names], dtype=object)
 
 
-def build_ieee_preprocessor() -> ColumnTransformer:
-    """Single fitted preprocessor shared by benchmark and serving."""
+def build_ieee_preprocessor(feature_set: str = "v3_optional") -> ColumnTransformer:
+    """Single fitted preprocessor shared by benchmark and serving.
+
+    ``feature_set`` supports the P3/P4 ablation: ``v3_core`` (without the
+    four optional enrichment fields) and ``v3_optional`` (full contract).
+    """
+    if feature_set not in FEATURE_SETS:
+        raise ValueError(
+            f"Unknown feature_set '{feature_set}'. Expected one of {sorted(FEATURE_SETS)}"
+        )
+    selected = set(FEATURE_SETS[feature_set])
+    numeric_features = [c for c in NUMERIC_FEATURES if c in selected]
+    low_card_features = [c for c in LOW_CARDINALITY_FEATURES if c in selected]
+    frequency_features = [c for c in FREQUENCY_FEATURES if c in selected]
+    covered = set(numeric_features) | set(low_card_features) | set(frequency_features)
+    if covered != selected:
+        missing = sorted(selected - covered)
+        raise ValueError(f"Preprocessor does not cover feature_set '{feature_set}': missing {missing}")
+
     numeric_pipe = Pipeline(
         steps=[
             (
@@ -551,12 +581,15 @@ def build_ieee_preprocessor() -> ColumnTransformer:
             ),
         ]
     )
+    transformers = []
+    if numeric_features:
+        transformers.append(("num", numeric_pipe, numeric_features))
+    if low_card_features:
+        transformers.append(("cat", categorical_pipe, low_card_features))
+    if frequency_features:
+        transformers.append(("freq", FrequencyEncoder(), frequency_features))
     return ColumnTransformer(
-        transformers=[
-            ("num", numeric_pipe, NUMERIC_FEATURES),
-            ("cat", categorical_pipe, LOW_CARDINALITY_FEATURES),
-            ("freq", FrequencyEncoder(), FREQUENCY_FEATURES),
-        ],
+        transformers=transformers,
         remainder="drop",
         verbose_feature_names_out=False,
     )
@@ -612,6 +645,46 @@ def temporal_split_ieee(
         cal.reset_index(drop=True),
         test.reset_index(drop=True),
     )
+
+
+def temporal_feature_splits(
+    df: pd.DataFrame,
+    *,
+    fit_frac: float = 0.6,
+    cal_frac: float = 0.2,
+) -> tuple[
+    tuple[pd.DataFrame, pd.Series],
+    tuple[pd.DataFrame, pd.Series],
+    tuple[pd.DataFrame, pd.Series],
+]:
+    """Chronological fit/cal/test split with globally causal PIT features.
+
+    PIT history is computed once on the full ordered timeline (each row uses
+    only strictly prior rows), then the feature frame is split by the same
+    timestamp boundaries. This preserves history across split boundaries
+    without leaking future rows/labels.
+    """
+    required = ["TransactionID", "TransactionDT", IEEE_TARGET]
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise ValueError(f"Missing columns for temporal feature splits: {missing}")
+    ordered = df.sort_values(
+        ["TransactionDT", "TransactionID"], kind="mergesort"
+    ).reset_index(drop=True)
+    features = build_ieee_features(ordered)
+    meta = ordered[["TransactionID", "TransactionDT", IEEE_TARGET]].copy()
+    meta["_ieee_pos"] = np.arange(len(ordered))
+    fit_meta, cal_meta, test_meta = temporal_split_ieee(
+        meta, fit_frac=fit_frac, cal_frac=cal_frac
+    )
+
+    def take(part: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+        idx = part["_ieee_pos"].to_numpy(dtype=int)
+        x = features.iloc[idx].reset_index(drop=True)
+        y = ordered.iloc[idx][IEEE_TARGET].reset_index(drop=True)
+        return x, y
+
+    return take(fit_meta), take(cal_meta), take(test_meta)
 
 
 def entity_disjoint_split_ieee(
