@@ -48,5 +48,5 @@ data:
   MODEL_NAME: "fraud-detector"
   MODEL_ALIAS: "production"
   VIZ_DATA_DIR: "/app/ml/visualization/data"
-  VIZ_MAX_POINTS: "2000"
+  VIZ_MAX_POINTS: "5000"
   LOG_LEVEL: "INFO"

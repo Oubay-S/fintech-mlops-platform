@@ -586,7 +586,7 @@ services:
       LOADER_MAX_BACKOFF_SECONDS: ${LOADER_MAX_BACKOFF_SECONDS:-30.0}
       LOADER_MAX_ATTEMPTS: ${LOADER_MAX_ATTEMPTS:-0}
       VIZ_DATA_DIR: /app/ml/visualization/data
-      VIZ_MAX_POINTS: ${VIZ_MAX_POINTS:-2000}
+      VIZ_MAX_POINTS: ${VIZ_MAX_POINTS:-5000}
       # Shared with risk-service ML_INTERNAL_API_KEY (X-Internal-Api-Key).
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-changeme_ml_internal_key}
     volumes:
