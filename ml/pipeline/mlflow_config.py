@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import tempfile
@@ -25,6 +26,14 @@ from ml.common.artifact_contract import (
     UNCERTAINTY_CONFIG_ARTIFACT,
     UNCERTAINTY_SHA256_TAG,
     compute_uncertainty_sha256,
+)
+
+from .model_families import (
+    DEFAULT_MODEL_FAMILY,
+    MODEL_FAMILIES,
+    ModelFamilySpec,
+    get_model_family,
+    validate_no_cross_family_override,
 )
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
@@ -72,16 +81,34 @@ class GateThresholds:
     required_run_tags: tuple[str, ...] = field(default_factory=tuple)
 
 
-def load_gate_thresholds(path: str | Path | None = None) -> GateThresholds:
-    """Load and validate externalized thresholds from `gate_thresholds.yaml`."""
-    resolved = Path(path) if path is not None else DEFAULT_THRESHOLDS_PATH
+def load_gate_thresholds(
+    path: str | Path | None = None,
+    *,
+    family: str | ModelFamilySpec | None = None,
+) -> GateThresholds:
+    """Load and validate externalized thresholds for a model family."""
+    spec = get_model_family(family)
+    if path is not None:
+        validate_no_cross_family_override(family=spec, thresholds_path=path)
+        resolved = Path(path)
+    else:
+        resolved = spec.thresholds_path
+
     if not resolved.exists() or not resolved.is_file():
         raise PipelineInfraError(f"Thresholds configuration file not found: {resolved}")
+
+    def _finite_float(raw_value: Any, label: str) -> float:
+        if isinstance(raw_value, bool):
+            raise TypeError(f"'{label}' must be numeric, not bool.")
+        value = float(raw_value)
+        if not math.isfinite(value):
+            raise ValueError(f"'{label}' must be finite, got {raw_value!r}.")
+        return value
 
     try:
         raw = yaml.safe_load(resolved.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
-            raise TypeError("Root of gate_thresholds.yaml must be a mapping.")
+            raise TypeError("Root of gate_thresholds YAML must be a mapping.")
 
         perf = raw["performance_metrics"]
         ops = raw["operational_budgets"]
@@ -89,29 +116,41 @@ def load_gate_thresholds(path: str | Path | None = None) -> GateThresholds:
         stat = raw["statistical_validation"]
         promo = raw["promotion_policy"]
 
-        return GateThresholds(
+        model_name = str(raw.get("model_name", spec.model_name)).strip()
+        experiment_name = str(raw.get("experiment_name", spec.experiment_name)).strip()
+
+        thresholds = GateThresholds(
             schema_version=str(raw.get("schema_version", "1.0")),
-            model_name=str(raw.get("model_name", REGISTERED_MODEL_NAME)),
-            experiment_name=str(raw.get("experiment_name", DEFAULT_EXPERIMENT_NAME)),
-            min_pr_auc=float(perf["min_pr_auc"]),
-            min_roc_auc=float(perf["min_roc_auc"]),
-            min_f1=float(perf["min_f1"]),
-            min_recall=float(perf["min_recall"]),
-            max_brier_score=float(perf["max_brier_score"]),
-            max_expected_review_rate=float(ops["max_expected_review_rate"]),
-            max_inference_p95_ms=float(ops["max_inference_p95_ms"]),
+            model_name=model_name,
+            experiment_name=experiment_name,
+            min_pr_auc=_finite_float(perf["min_pr_auc"], "min_pr_auc"),
+            min_roc_auc=_finite_float(perf["min_roc_auc"], "min_roc_auc"),
+            min_f1=_finite_float(perf["min_f1"], "min_f1"),
+            min_recall=_finite_float(perf["min_recall"], "min_recall"),
+            max_brier_score=_finite_float(perf["max_brier_score"], "max_brier_score"),
+            max_expected_review_rate=_finite_float(
+                ops["max_expected_review_rate"], "max_expected_review_rate"
+            ),
+            max_inference_p95_ms=_finite_float(
+                ops["max_inference_p95_ms"], "max_inference_p95_ms"
+            ),
             require_empirical_coverage=bool(conf["require_empirical_coverage"]),
-            finite_sample_tolerance=float(conf["finite_sample_tolerance"]),
+            finite_sample_tolerance=_finite_float(
+                conf["finite_sample_tolerance"], "finite_sample_tolerance"
+            ),
             statistical_validation_required=bool(stat["required"]),
             statistical_artifact_name=str(
                 stat.get("artifact_name", STATISTICAL_VALIDATION_ARTIFACT)
             ),
-            max_friedman_p_value=float(stat["max_friedman_p_value"]),
+            max_friedman_p_value=_finite_float(
+                stat["max_friedman_p_value"], "max_friedman_p_value"
+            ),
             require_wilcoxon_holm_superiority=bool(
                 stat["require_wilcoxon_holm_superiority"]
             ),
-            max_wilcoxon_holm_p_value=float(
-                stat.get("max_wilcoxon_holm_p_value", stat["max_friedman_p_value"])
+            max_wilcoxon_holm_p_value=_finite_float(
+                stat.get("max_wilcoxon_holm_p_value", stat["max_friedman_p_value"]),
+                "max_wilcoxon_holm_p_value",
             ),
             forbidden_production_data_sources=tuple(
                 str(s).strip().lower()
@@ -121,10 +160,16 @@ def load_gate_thresholds(path: str | Path | None = None) -> GateThresholds:
                 str(t).strip() for t in promo.get("required_run_tags", [])
             ),
         )
+    except PipelineInfraError:
+        raise
     except Exception as exc:
         raise PipelineInfraError(
-            f"Invalid gate_thresholds.yaml at '{resolved}': {exc}"
+            f"Invalid thresholds file at '{resolved}': {exc}"
         ) from exc
+
+    if family is not None:
+        validate_no_cross_family_override(family=spec, thresholds=thresholds)
+    return thresholds
 
 
 def load_dotenv_if_present(dotenv_path: Path | None = None) -> None:
@@ -271,11 +316,13 @@ __all__ = [
     "CANDIDATE_ALIAS",
     "DATA_SOURCE_TAG",
     "DEFAULT_EXPERIMENT_NAME",
+    "DEFAULT_MODEL_FAMILY",
     "DEFAULT_THRESHOLDS_PATH",
     "EXIT_GATE_FAILURE",
     "EXIT_INFRA_ERROR",
     "EXIT_SUCCESS",
     "MODEL_ARTIFACT_PATH",
+    "MODEL_FAMILIES",
     "PREVIOUS_ALIAS",
     "PRODUCTION_ALIAS",
     "REGISTERED_MODEL_NAME",
@@ -284,13 +331,16 @@ __all__ = [
     "UNCERTAINTY_CONFIG_ARTIFACT",
     "UNCERTAINTY_SHA256_TAG",
     "GateThresholds",
+    "ModelFamilySpec",
     "PipelineGateError",
     "PipelineInfraError",
     "ResolvedTargetRun",
     "compute_uncertainty_sha256",
     "download_json_artifact",
     "get_git_sha",
+    "get_model_family",
     "load_gate_thresholds",
     "resolve_target_run",
     "resolve_tracking_uri",
+    "validate_no_cross_family_override",
 ]

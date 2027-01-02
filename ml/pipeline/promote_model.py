@@ -29,20 +29,25 @@ from typing import Any
 from .mlflow_config import (
     CANDIDATE_ALIAS,
     DATA_SOURCE_TAG,
+    DEFAULT_MODEL_FAMILY,
     EXIT_GATE_FAILURE,
     EXIT_INFRA_ERROR,
     EXIT_SUCCESS,
-    MODEL_ARTIFACT_PATH,
+    MODEL_FAMILIES,
     PREVIOUS_ALIAS,
     PRODUCTION_ALIAS,
     STAGING_ALIAS,
     GateThresholds,
+    ModelFamilySpec,
     PipelineGateError,
     PipelineInfraError,
+    get_model_family,
     load_gate_thresholds,
     resolve_target_run,
     resolve_tracking_uri,
+    validate_no_cross_family_override,
 )
+from .model_families import load_family_contract
 from .validate_gate import evaluate_run_against_gate
 
 ALLOWED_TARGET_ALIASES = {
@@ -90,6 +95,7 @@ def _ensure_registered_version(
     run_id: str,
     existing_version: str | None,
     dry_run: bool,
+    model_artifact_path: str,
 ) -> str:
     """Return existing registered version for `run_id` or register it if missing."""
     if existing_version is not None:
@@ -100,7 +106,7 @@ def _ensure_registered_version(
 
     import mlflow
 
-    model_uri = f"runs:/{run_id}/{MODEL_ARTIFACT_PATH}"
+    model_uri = f"runs:/{run_id}/{model_artifact_path}"
     mv = mlflow.register_model(model_uri=model_uri, name=model_name)
     return str(mv.version)
 
@@ -114,9 +120,16 @@ def promote_model(
     model_name: str | None = None,
     dry_run: bool = False,
     thresholds: GateThresholds | None = None,
+    family: str | ModelFamilySpec = DEFAULT_MODEL_FAMILY,
 ) -> PromotionReport:
     """Validate and promote a model version in the MLflow Model Registry."""
-    cfg = thresholds or load_gate_thresholds()
+    spec = get_model_family(family)
+    contract = load_family_contract(spec)
+    cfg = thresholds or load_gate_thresholds(family=spec)
+    validate_no_cross_family_override(
+        family=spec, model_name=model_name, thresholds=cfg
+    )
+
     target_alias = to_alias.strip().lower()
     if target_alias not in ALLOWED_TARGET_ALIASES:
         raise PipelineInfraError(
@@ -134,7 +147,7 @@ def promote_model(
     tags = {str(k): str(v) for k, v in target.run.data.tags.items()}
     data_source = tags.get(DATA_SOURCE_TAG, "").strip().lower()
 
-    # 1. Governance block: NEVER allow synthetic data_source in @production
+    # 1. Governance block: NEVER allow synthetic or cross-family data_source in @production
     if target_alias == PRODUCTION_ALIAS:
         if not data_source:
             raise PipelineGateError(
@@ -146,6 +159,12 @@ def promote_model(
                 f"Governance policy violation: run '{target.run_id}' has "
                 f"{DATA_SOURCE_TAG}='{data_source}', which is strictly forbidden in @{PRODUCTION_ALIAS}."
             )
+        if data_source != spec.data_source:
+            raise PipelineGateError(
+                f"Governance policy violation: run '{target.run_id}' has "
+                f"{DATA_SOURCE_TAG}='{data_source}', expected '{spec.data_source}' "
+                f"for model family '{spec.name}'."
+            )
 
     # 2. Enforce Quality Gate before promotion
     gate_report = evaluate_run_against_gate(
@@ -154,6 +173,7 @@ def promote_model(
         alias=from_alias,
         run_id=target.run_id if not from_alias else None,
         thresholds=cfg,
+        family=spec,
     )
     if not gate_report.passed:
         joined = "; ".join(gate_report.failures)
@@ -171,6 +191,7 @@ def promote_model(
             run_id=target.run_id,
             existing_version=target.model_version,
             dry_run=dry_run,
+            model_artifact_path=contract.model_artifact_path,
         )
 
         current_target_holder = _get_current_alias_version(
@@ -249,6 +270,12 @@ def promote_model(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--model-family",
+        choices=tuple(MODEL_FAMILIES.keys()),
+        default=DEFAULT_MODEL_FAMILY,
+        help=f"Model family to promote (default: {DEFAULT_MODEL_FAMILY})",
+    )
+    parser.add_argument(
         "--from-alias",
         default=None,
         help="Source alias to promote from (e.g. candidate, staging, previous)",
@@ -276,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--thresholds",
         default=None,
-        help="Path to gate_thresholds.yaml",
+        help="Path to gate thresholds YAML",
     )
     parser.add_argument(
         "--dry-run",
@@ -286,7 +313,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        thresholds = load_gate_thresholds(args.thresholds)
+        spec = get_model_family(args.model_family)
+        validate_no_cross_family_override(
+            family=spec,
+            model_name=args.model_name,
+            thresholds_path=args.thresholds,
+        )
+        thresholds = load_gate_thresholds(args.thresholds, family=spec)
         tracking_uri = resolve_tracking_uri(args.tracking_uri)
         source_alias = (
             args.from_alias if (args.from_alias or args.run_id) else CANDIDATE_ALIAS
@@ -299,6 +332,7 @@ def main(argv: list[str] | None = None) -> int:
             model_name=args.model_name,
             dry_run=args.dry_run,
             thresholds=thresholds,
+            family=spec,
         )
         print(json.dumps(report.to_dict(), indent=2))
         return report.exit_code
