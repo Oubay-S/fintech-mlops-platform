@@ -29,7 +29,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mlflow-seed
-          image: ghcr.io/oubay-s/fintech-ml-serving:292e97a04f34526d625cf675f3c8d1a8becd102b
+          image: ghcr.io/oubay-s/fintech-ml-serving:a711c377d0a7dcd5d0022181c99beca991afe6b2
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh

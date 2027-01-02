@@ -51,7 +51,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mlflow
-          image: ghcr.io/oubay-s/fintech-mlflow:292e97a04f34526d625cf675f3c8d1a8becd102b
+          image: ghcr.io/oubay-s/fintech-mlflow:a711c377d0a7dcd5d0022181c99beca991afe6b2
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
@@ -141,10 +141,12 @@ spec:
           resources:
             requests:
               cpu: 150m
-              memory: 256Mi
+              # MLflow 3.19 + pyarrow/numpy 2 + 2 Gunicorn workers OOMKilled at
+              # 768Mi during startup; 1536Mi leaves headroom.
+              memory: 512Mi
             limits:
               cpu: 500m
-              memory: 768Mi
+              memory: 1536Mi
           volumeMounts:
             - name: tmp
               mountPath: /tmp
